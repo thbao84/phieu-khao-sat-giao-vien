@@ -199,10 +199,9 @@
       const prog = getTeacherProgress(t);
       const isActive = state.currentStep === idx;
       const badgeText = prog.complete ? "✓" : `${prog.answered}/${prog.total}`;
-      const shortName = t.name.split(/\s+/).slice(-2).join(" ");
       return `
         <button type="button" class="step-pill ${isActive ? "active" : ""} ${prog.complete ? "complete" : ""}" data-step="${idx}">
-          <span>${idx + 1}. ${escapeHtml(shortName)}</span>
+          <span>${idx + 1}. ${escapeHtml(t.name)}</span>
           <span class="step-pill-badge">${badgeText}</span>
         </button>
       `;
