@@ -28,6 +28,9 @@
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed && Array.isArray(parsed.teachers) && parsed.school) {
+          if ((!parsed.submission || !parsed.submission.webhookUrl) && DEFAULT_CONFIG.submission?.webhookUrl) {
+            parsed.submission = { ...(parsed.submission || {}), webhookUrl: DEFAULT_CONFIG.submission.webhookUrl };
+          }
           return parsed;
         }
       }
@@ -446,12 +449,13 @@
     }
 
     // Optional Webhook
-    if (config.submission && config.submission.webhookUrl) {
+    const webhookUrl = (config.submission && config.submission.webhookUrl) || DEFAULT_CONFIG.submission?.webhookUrl;
+    if (webhookUrl) {
       try {
-        await fetch(config.submission.webhookUrl, {
+        await fetch(webhookUrl, {
           method: "POST",
           mode: "no-cors",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
           body: JSON.stringify(payload)
         });
       } catch (err) {
