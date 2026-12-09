@@ -1074,29 +1074,39 @@
     );
   }
 
-  $("openStatsBtn").addEventListener("click", () => {
+  $("openStatsBtn")?.addEventListener("click", () => {
     switchView("stats");
     loadAndRenderStats();
   });
 
-  $("backFromStatsBtn").addEventListener("click", () => {
+  $("backFromStatsBtn")?.addEventListener("click", () => {
+    if (document.body.dataset.page === "admin") {
+      window.location.href = "index.html";
+      return;
+    }
     switchView(state.prevViewBeforeStats || "cover");
   });
 
-  $("refreshStatsBtn").addEventListener("click", loadAndRenderStats);
-  $("exportStatsCsvBtn").addEventListener("click", exportStatsCsv);
+  $("refreshStatsBtn")?.addEventListener("click", loadAndRenderStats);
+  $("exportStatsCsvBtn")?.addEventListener("click", exportStatsCsv);
 
-  $("openAdminBtn").addEventListener("click", openAdminModal);
-  $("closeAdminBtn").addEventListener("click", closeAdminModal);
-  $("cancelAdminBtn").addEventListener("click", closeAdminModal);
-  $("adminModal").addEventListener("click", (e) => {
+  $("openAdminBtn")?.addEventListener("click", openAdminModal);
+  $("closeAdminBtn")?.addEventListener("click", closeAdminModal);
+  $("cancelAdminBtn")?.addEventListener("click", closeAdminModal);
+  $("adminModal")?.addEventListener("click", (e) => {
     if (e.target === $("adminModal")) closeAdminModal();
   });
 
   // Init
   renderHeaderAndCover();
   const params = new URLSearchParams(window.location.search);
-  if (params.get("admin") === "1") {
+  if (document.body.dataset.page === "admin") {
+    if (params.get("edit") === "1") {
+      openAdminModal();
+    }
+    switchView("stats");
+    loadAndRenderStats();
+  } else if (params.get("admin") === "1") {
     openAdminModal();
   } else if (params.get("stats") === "1") {
     switchView("stats");
