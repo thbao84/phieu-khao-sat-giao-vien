@@ -670,8 +670,15 @@
             </select>
           </div>
           <div class="field field-full">
-            <label>Hình ảnh giáo viên (đường dẫn file trong thư mục images/ hoặc URL)</label>
-            <input type="text" data-field="avatarUrl" value="${escapeHtml(t.avatarUrl || "")}" placeholder="VD: images/gv-1.jpg hoặc https://..." />
+            <label>Hình ảnh giáo viên (tải ảnh từ máy, đường dẫn images/ hoặc URL)</label>
+            <div class="avatar-upload-row">
+              <div class="avatar-preview-thumb">${renderTeacherAvatarImg(t)}</div>
+              <input type="text" data-field="avatarUrl" value="${escapeHtml(t.avatarUrl || "")}" placeholder="VD: images/gv-1.jpg hoặc https://..." />
+              <label class="btn btn-secondary btn-sm avatar-upload-btn">
+                <span>Chọn ảnh</span>
+                <input type="file" accept="image/*" class="avatar-file-input" hidden />
+              </label>
+            </div>
           </div>
         </div>
         <div class="admin-teacher-controls">
@@ -684,6 +691,51 @@
       )
       .join("");
   }
+
+  function compressImageToDataUrl(file, maxSize = 240, quality = 0.82) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = reject;
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = reject;
+        img.onload = () => {
+          const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL("image/jpeg", quality));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  $("adminTeacherList").addEventListener("change", async (e) => {
+    if (!e.target.classList.contains("avatar-file-input")) return;
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const row = e.target.closest(".admin-teacher-row");
+    if (!row) return;
+    const idx = Number(row.dataset.idx);
+    try {
+      const dataUrl = await compressImageToDataUrl(file);
+      state.draftTeachers[idx].avatarUrl = dataUrl;
+      const textInput = row.querySelector('input[data-field="avatarUrl"]');
+      if (textInput) textInput.value = dataUrl;
+      const thumb = row.querySelector(".avatar-preview-thumb");
+      if (thumb) thumb.innerHTML = renderTeacherAvatarImg(state.draftTeachers[idx]);
+      showToast(`Đã tải ảnh cho ${state.draftTeachers[idx].name}! Bấm "Lưu thay đổi" để áp dụng.`);
+    } catch (err) {
+      console.error(err);
+      showToast("Không thể đọc file ảnh này.");
+    }
+  });
 
   $("adminTeacherList").addEventListener("input", (e) => {
     const row = e.target.closest(".admin-teacher-row");

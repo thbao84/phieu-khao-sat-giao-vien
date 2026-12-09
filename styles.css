@@ -1536,3 +1536,37 @@ body {
     order: 3;
   }
 }
+
+.avatar-upload-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.avatar-upload-row input[type="text"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.avatar-preview-thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  overflow: hidden;
+  flex-shrink: 0;
+  border: 1px solid #fecaca;
+  background: #fee2e2;
+}
+
+.avatar-preview-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+}
+
+.avatar-upload-btn {
+  flex-shrink: 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
