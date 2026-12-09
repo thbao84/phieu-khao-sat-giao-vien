@@ -74,6 +74,13 @@
     return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
   }
 
+  const PLACEHOLDER_AVATAR = "images/teacher-placeholder.svg";
+
+  function renderTeacherAvatarImg(teacher) {
+    const src = (teacher && teacher.avatarUrl && teacher.avatarUrl.trim()) || PLACEHOLDER_AVATAR;
+    return `<img src="${escapeHtml(src)}" alt="${escapeHtml(teacher?.name || "Giáo viên")}" onerror="this.onerror=null;this.src='${PLACEHOLDER_AVATAR}'" />`;
+  }
+
   function escapeHtml(str) {
     return String(str ?? "")
       .replace(/&/g, "&amp;")
@@ -155,9 +162,7 @@
 
     $("coverTeacherChips").innerHTML = teachers
       .map((t) => {
-        const avatar = t.avatarUrl
-          ? `<img src="${escapeHtml(t.avatarUrl)}" alt="${escapeHtml(t.name)}" />`
-          : escapeHtml(getInitials(t.name));
+        const avatar = renderTeacherAvatarImg(t);
         return `
           <div class="teacher-chip">
             <div class="teacher-chip-avatar">${avatar}</div>
@@ -252,9 +257,7 @@
     const ans = state.answers[teacher.id] || {};
     const prog = getTeacherProgress(teacher);
 
-    const avatarHtml = teacher.avatarUrl
-      ? `<img src="${escapeHtml(teacher.avatarUrl)}" alt="${escapeHtml(teacher.name)}" />`
-      : escapeHtml(getInitials(teacher.name));
+    const avatarHtml = renderTeacherAvatarImg(teacher);
 
     const phoneHtml = teacher.phone
       ? `<a class="teacher-hero-phone" href="tel:${escapeHtml(teacher.phone.replace(/\s+/g, ""))}">
@@ -660,8 +663,8 @@
             </select>
           </div>
           <div class="field field-full">
-            <label>Link ảnh đại diện (tùy chọn)</label>
-            <input type="url" data-field="avatarUrl" value="${escapeHtml(t.avatarUrl || "")}" placeholder="https://... (để trống sẽ tự tạo chữ cái đầu)" />
+            <label>Hình ảnh giáo viên (đường dẫn file trong thư mục images/ hoặc URL)</label>
+            <input type="text" data-field="avatarUrl" value="${escapeHtml(t.avatarUrl || "")}" placeholder="VD: images/gv-1.jpg hoặc https://..." />
           </div>
         </div>
         <div class="admin-teacher-controls">

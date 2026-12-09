@@ -1,5 +1,5 @@
 :root {
-  --bg: #f4f7fb;
+  --bg: #fdfbfb;
   --surface: #ffffff;
   --surface-subtle: #f8fafc;
   --ink: #0f172a;
@@ -8,9 +8,9 @@
   --border: #e2e8f0;
   --border-strong: #cbd5e1;
 
-  --primary: #1e40af;
-  --primary-hover: #1d4ed8;
-  --primary-soft: #eff6ff;
+  --primary: #c8102e;
+  --primary-hover: #a50d26;
+  --primary-soft: #fef2f2;
   --accent-gold: #d97706;
   --accent-gold-soft: #fef3c7;
 
@@ -83,7 +83,7 @@ body {
 .bg-orb-1 {
   width: 480px;
   height: 480px;
-  background: radial-gradient(circle, #bfdbfe 0%, transparent 70%);
+  background: radial-gradient(circle, #fecaca 0%, transparent 70%);
   top: -120px;
   right: -100px;
 }
@@ -127,14 +127,14 @@ body {
   width: 40px;
   height: 40px;
   border-radius: 12px;
-  background: linear-gradient(135deg, #1e3a8a, #2563eb);
+  background: linear-gradient(135deg, #991b1b, #c8102e);
   color: #fff;
   font-weight: 800;
   font-size: 15px;
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+  box-shadow: 0 4px 12px rgba(200, 16, 46, 0.28);
   overflow: hidden;
 }
 
@@ -204,7 +204,7 @@ body {
 .progress-fill {
   height: 100%;
   width: 0%;
-  background: linear-gradient(90deg, #2563eb, #059669);
+  background: linear-gradient(90deg, #c8102e, #059669);
   border-radius: 999px;
   transition: width 0.35s ease;
 }
@@ -271,14 +271,14 @@ body {
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, #1e40af, #2563eb);
+  background: linear-gradient(135deg, #991b1b, #c8102e);
   color: #fff;
-  box-shadow: 0 6px 18px -4px rgba(37, 99, 235, 0.4);
+  box-shadow: 0 6px 18px -4px rgba(200, 16, 46, 0.42);
 }
 
 .btn-primary:hover:not(:disabled) {
   transform: translateY(-1px);
-  box-shadow: 0 10px 24px -4px rgba(37, 99, 235, 0.5);
+  box-shadow: 0 10px 24px -4px rgba(200, 16, 46, 0.52);
 }
 
 .btn-secondary {
@@ -321,7 +321,7 @@ body {
 .btn-icon-text:hover {
   background: var(--surface-subtle);
   color: var(--primary);
-  border-color: #bfdbfe;
+  border-color: #fecaca;
 }
 
 /* Cover View */
@@ -334,7 +334,7 @@ body {
 }
 
 .cover-banner {
-  background: linear-gradient(135deg, #0f296b 0%, #1e40af 55%, #2563eb 100%);
+  background: linear-gradient(135deg, #7f1d1d 0%, #b91c1c 55%, #dc2626 100%);
   color: #fff;
   padding: 36px 36px 32px;
   position: relative;
@@ -406,12 +406,12 @@ body {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  background: #f0f9ff;
-  border: 1px solid #bae6fd;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
   border-radius: var(--radius-md);
   padding: 14px 16px;
   margin-bottom: 28px;
-  color: #0369a1;
+  color: #991b1b;
   font-size: 13.5px;
 }
 
@@ -468,10 +468,10 @@ body {
 }
 
 .teacher-chip-avatar {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: linear-gradient(135deg, #dbeafe, #e0e7ff);
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: #fee2e2;
   color: var(--primary);
   font-weight: 700;
   font-size: 13px;
@@ -479,12 +479,14 @@ body {
   place-items: center;
   flex-shrink: 0;
   overflow: hidden;
+  border: 1.5px solid #fecaca;
 }
 
 .teacher-chip-avatar img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: top center;
 }
 
 .teacher-chip-info {
@@ -554,7 +556,7 @@ body {
 }
 
 .step-pill:hover {
-  border-color: #93c5fd;
+  border-color: #fca5a5;
   color: var(--primary);
 }
 
@@ -562,7 +564,7 @@ body {
   background: var(--primary);
   border-color: var(--primary);
   color: #fff;
-  box-shadow: 0 6px 16px -4px rgba(37, 99, 235, 0.4);
+  box-shadow: 0 6px 16px -4px rgba(200, 16, 46, 0.38);
 }
 
 .step-pill.complete:not(.active) {
@@ -611,24 +613,26 @@ body {
 }
 
 .teacher-avatar-lg {
-  width: 68px;
-  height: 68px;
+  width: 76px;
+  height: 76px;
   border-radius: 18px;
-  background: linear-gradient(135deg, #1e40af, #3b82f6);
-  color: #fff;
+  background: #fee2e2;
+  color: var(--primary);
   font-size: 22px;
   font-weight: 800;
   display: grid;
   place-items: center;
   flex-shrink: 0;
   overflow: hidden;
-  box-shadow: 0 8px 20px -6px rgba(37, 99, 235, 0.45);
+  border: 2px solid #fecaca;
+  box-shadow: 0 8px 20px -6px rgba(200, 16, 46, 0.25);
 }
 
 .teacher-avatar-lg img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: top center;
 }
 
 .teacher-role-tag {
@@ -866,7 +870,7 @@ body {
 .feedback-textarea:focus {
   outline: none;
   border-color: var(--primary);
-  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.12);
+  box-shadow: 0 0 0 4px rgba(200, 16, 46, 0.12);
 }
 
 .review-checklist {

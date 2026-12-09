@@ -78,7 +78,7 @@ window.SURVEY_CONFIG = {
       role: "GV Chủ nhiệm",
       name: "Nguyễn Thị Hoài Thương",
       phone: "0763.606.484",
-      avatarUrl: "",
+      avatarUrl: "images/gv-1.jpg",
       criteriaType: "homeroom",
       required: true
     },
@@ -87,7 +87,7 @@ window.SURVEY_CONFIG = {
       role: "GV Chủ nhiệm",
       name: "Cao Thị Thủy",
       phone: "0384.423.737",
-      avatarUrl: "",
+      avatarUrl: "images/gv-2.jpg",
       criteriaType: "homeroom",
       required: true
     },
@@ -96,7 +96,7 @@ window.SURVEY_CONFIG = {
       role: "GVBM Tiếng Anh",
       name: "Đoàn Lệ Thủy",
       phone: "0702.466.440",
-      avatarUrl: "",
+      avatarUrl: "images/gv-3.jpg",
       criteriaType: "subject",
       required: true
     },
@@ -105,7 +105,7 @@ window.SURVEY_CONFIG = {
       role: "GV Tiếng Anh Nước Ngoài",
       name: "Villanueva Mel Calirner",
       phone: "0396.925.174",
-      avatarUrl: "",
+      avatarUrl: "images/gv-4.jpg",
       criteriaType: "subject",
       required: true
     },
@@ -114,7 +114,7 @@ window.SURVEY_CONFIG = {
       role: "GV Mỹ thuật",
       name: "Lê Tiến Duật",
       phone: "0935.128.767",
-      avatarUrl: "",
+      avatarUrl: "images/gv-5.jpg",
       criteriaType: "subject",
       required: true
     },
@@ -123,7 +123,7 @@ window.SURVEY_CONFIG = {
       role: "GV Thể dục",
       name: "Phạm Chí Thanh",
       phone: "0935.784.767",
-      avatarUrl: "",
+      avatarUrl: "images/gv-6.jpg",
       criteriaType: "subject",
       required: true
     },
@@ -132,7 +132,7 @@ window.SURVEY_CONFIG = {
       role: "GV Thể dục",
       name: "Trần Quang Nghĩa",
       phone: "0935.414.246",
-      avatarUrl: "",
+      avatarUrl: "images/gv-7.jpg",
       criteriaType: "subject",
       required: true
     },
@@ -141,7 +141,7 @@ window.SURVEY_CONFIG = {
       role: "GV Âm nhạc",
       name: "Nguyễn Thế Vũ",
       phone: "0889.900.332",
-      avatarUrl: "",
+      avatarUrl: "images/gv-8.jpg",
       criteriaType: "subject",
       required: true
     }
