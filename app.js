@@ -212,7 +212,7 @@
     const isFeedbackActive = state.currentStep === feedbackIdx;
     items.push(`
       <button type="button" class="step-pill ${isFeedbackActive ? "active" : ""}" data-step="${feedbackIdx}">
-        <span>Góp ý & Gửi</span>
+        <span>Góp ý</span>
       </button>
     `);
 
@@ -359,7 +359,7 @@
 
     container.innerHTML = `
       <div class="feedback-card">
-        <h2>Góp ý & Hoàn tất khảo sát</h2>
+        <h2>Góp ý & Nộp phiếu</h2>
         <p>${escapeHtml(config.feedbackQuestion.label)}</p>
         <textarea
           id="feedbackTextarea"
@@ -367,18 +367,18 @@
           placeholder="${escapeHtml(config.feedbackQuestion.placeholder)}"
         >${escapeHtml(state.feedback)}</textarea>
 
-        <div class="review-checklist">
-          <h3>Kiểm tra tiến độ đánh giá (${globalProg.answered}/${globalProg.total} tiêu chí)</h3>
-          <div class="review-items">${checklistHtml}</div>
-        </div>
-
-        <div style="margin-top:24px;display:flex;justify-content:flex-end;">
-          <button type="button" class="btn btn-primary btn-lg" id="submitSurveyBtn">
+        <div style="margin-top:18px;display:flex;justify-content:flex-end;">
+          <button type="button" class="btn btn-primary btn-lg" id="submitSurveyBtn" style="width:100%;">
             ${allReady ? "Gửi phiếu đánh giá" : "Kiểm tra & Gửi phiếu"}
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
               <path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4Z"/>
             </svg>
           </button>
+        </div>
+
+        <div class="review-checklist">
+          <h3>Kiểm tra tiến độ đánh giá (${globalProg.answered}/${globalProg.total} tiêu chí)</h3>
+          <div class="review-items">${checklistHtml}</div>
         </div>
       </div>
     `;

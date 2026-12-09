@@ -1306,6 +1306,33 @@ body {
 
 /* Responsive */
 @media (max-width: 720px) {
+  .topbar-inner {
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    gap: 10px;
+  }
+
+  .brand {
+    flex: 1 1 100%;
+  }
+
+  .brand-meta {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .topbar-actions {
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .progress-pill {
+    flex: 1;
+    min-width: 0;
+  }
+
   .cover-banner,
   .cover-body {
     padding: 24px 20px;
