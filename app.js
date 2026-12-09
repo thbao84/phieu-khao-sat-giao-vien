@@ -186,7 +186,7 @@
   }
 
   // Render Stepper
-  function renderStepper() {
+  function renderStepper(shouldScroll = false) {
     const stepper = $("teacherStepper");
     const items = config.teachers.map((t, idx) => {
       const prog = getTeacherProgress(t);
@@ -211,16 +211,20 @@
 
     stepper.innerHTML = items.join("");
 
-    // Scroll active pill into view
-    const activePill = stepper.querySelector(".step-pill.active");
-    if (activePill) {
-      activePill.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+    // Only scroll the horizontal stepper container itself when changing steps
+    if (shouldScroll) {
+      const activePill = stepper.querySelector(".step-pill.active");
+      const wrap = stepper.parentElement;
+      if (activePill && wrap) {
+        const targetLeft = activePill.offsetLeft - wrap.clientWidth / 2 + activePill.offsetWidth / 2;
+        wrap.scrollTo({ left: Math.max(0, targetLeft), behavior: "smooth" });
+      }
     }
   }
 
   // Render Active Step
   function renderStep() {
-    renderStepper();
+    renderStepper(true);
     updateGlobalProgressUI();
 
     const container = $("stepContent");
@@ -239,14 +243,9 @@
 
     prevBtn.disabled = state.currentStep === 0;
 
-    if (state.currentStep < totalTeachers - 1) {
+    if (state.currentStep < totalTeachers) {
       nextBtn.style.display = "inline-flex";
-      const nextTeacher = config.teachers[state.currentStep + 1];
-      const nextShort = nextTeacher.name.split(/\s+/).slice(-2).join(" ");
-      nextLabel.textContent = `Tiếp: ${nextShort}`;
-    } else if (state.currentStep === totalTeachers - 1) {
-      nextBtn.style.display = "inline-flex";
-      nextLabel.textContent = "Đến phần Góp ý & Gửi";
+      nextLabel.textContent = "Tiếp tục";
     } else {
       nextBtn.style.display = "none";
     }
@@ -548,7 +547,7 @@
             : `Đã đánh giá ${prog.answered}/${prog.total}`;
         }
       }
-      renderStepper();
+      renderStepper(false);
       updateGlobalProgressUI();
       return;
     }
