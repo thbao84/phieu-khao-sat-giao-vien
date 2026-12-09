@@ -128,10 +128,14 @@
   }
 
   function switchView(viewName) {
+    if (viewName !== "stats") {
+      state.prevViewBeforeStats = viewName;
+    }
     state.currentView = viewName;
     $("coverView").classList.toggle("active", viewName === "cover");
     $("surveyView").classList.toggle("active", viewName === "survey");
     $("thankYouView").classList.toggle("active", viewName === "thankyou");
+    $("statsView").classList.toggle("active", viewName === "stats");
     $("globalProgressPill").hidden = viewName !== "survey";
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -839,6 +843,197 @@
     });
   });
 
+  // ---------------- STATISTICS DASHBOARD ----------------
+  let latestStatsRows = [];
+
+  function normalizeLocalResponses() {
+    let local = [];
+    try {
+      local = JSON.parse(localStorage.getItem(STORAGE_KEYS.RESPONSES) || "[]");
+    } catch (_) {}
+    return local.map((r) => {
+      const scores = {};
+      (r.teachers || []).forEach((t) => {
+        scores[t.name] = Number(t.averageScore) || 0;
+      });
+      return {
+        submittedAt: r.submittedAt ? new Date(r.submittedAt).toLocaleString("vi-VN") : "",
+        className: r.className || config.school.className,
+        term: r.term || config.school.term,
+        scores,
+        feedback: r.feedback || ""
+      };
+    });
+  }
+
+  async function loadAndRenderStats() {
+    $("statsSourceBadge").textContent = "Đang tải dữ liệu...";
+    const webhookUrl = (config.submission && config.submission.webhookUrl) || DEFAULT_CONFIG.submission?.webhookUrl;
+
+    let rows = [];
+    let sourceLabel = "Dữ liệu cục bộ trên trình duyệt";
+
+    if (webhookUrl) {
+      try {
+        const res = await fetch(webhookUrl, { method: "GET" });
+        const text = await res.text();
+        const json = JSON.parse(text);
+        if (json && Array.isArray(json.rows)) {
+          rows = json.rows;
+          sourceLabel = "Dữ liệu trực tiếp từ Google Sheets";
+        }
+      } catch (err) {
+        console.warn("Không đọc được từ Google Sheets GET, dùng dữ liệu cục bộ:", err);
+      }
+    }
+
+    if (rows.length === 0 && sourceLabel !== "Dữ liệu trực tiếp từ Google Sheets") {
+      rows = normalizeLocalResponses();
+    }
+
+    latestStatsRows = rows;
+    $("statsSourceBadge").textContent = sourceLabel;
+    renderStatsDashboard(rows);
+  }
+
+  function renderStatsDashboard(rows) {
+    const totalSubmissions = rows.length;
+    const teacherStats = config.teachers.map((t) => {
+      let sum = 0;
+      let count = 0;
+      rows.forEach((r) => {
+        const val = r.scores ? r.scores[t.name] : undefined;
+        if (typeof val === "number" && !Number.isNaN(val)) {
+          sum += val;
+          count++;
+        }
+      });
+      const avg = count > 0 ? sum / count : 0;
+      return { teacher: t, avg, count };
+    });
+
+    const validTeachers = teacherStats.filter((s) => s.count > 0);
+    const overallAvg =
+      validTeachers.length > 0
+        ? (validTeachers.reduce((s, item) => s + item.avg, 0) / validTeachers.length).toFixed(2)
+        : "0.00";
+
+    const topTeacher =
+      validTeachers.length > 0
+        ? validTeachers.reduce((best, cur) => (cur.avg > best.avg ? cur : best), validTeachers[0])
+        : null;
+
+    const feedbacks = rows
+      .filter((r) => r.feedback && String(r.feedback).trim() !== "")
+      .map((r) => ({
+        time: r.submittedAt || "",
+        className: r.className || "",
+        text: String(r.feedback).trim()
+      }));
+
+    $("statsKpiGrid").innerHTML = `
+      <div class="kpi-card">
+        <div class="kpi-label">Tổng số phiếu đã thu</div>
+        <div class="kpi-value accent">${totalSubmissions}</div>
+        <div class="kpi-sub">${escapeHtml(config.school.className)}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Điểm hài lòng trung bình</div>
+        <div class="kpi-value">${overallAvg} / 10</div>
+        <div class="kpi-sub">Tính trên ${config.teachers.length} giáo viên</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Giáo viên điểm cao nhất</div>
+        <div class="kpi-value" style="font-size:18px;padding-top:4px;">${topTeacher ? escapeHtml(topTeacher.teacher.name) : "—"}</div>
+        <div class="kpi-sub">${topTeacher ? `${topTeacher.avg.toFixed(2)} / 10 đ` : "Chưa có dữ liệu"}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Ý kiến góp ý</div>
+        <div class="kpi-value">${feedbacks.length}</div>
+        <div class="kpi-sub">Phản hồi chi tiết từ phụ huynh</div>
+      </div>
+    `;
+
+    $("statsTeacherBars").innerHTML = teacherStats
+      .map(({ teacher, avg, count }) => {
+        const pct = Math.min(100, Math.max(0, (avg / 10) * 100));
+        let barColor = "#059669";
+        if (avg < 7) barColor = "#e11d48";
+        else if (avg < 8.5) barColor = "#d97706";
+        else if (avg < 9.2) barColor = "#0d9488";
+
+        return `
+          <div class="stat-bar-row">
+            <div class="stat-teacher-info">
+              <div class="stat-teacher-avatar">${renderTeacherAvatarImg(teacher)}</div>
+              <div style="min-width:0;">
+                <div class="stat-teacher-name">${escapeHtml(teacher.name)}</div>
+                <div class="stat-teacher-role">${escapeHtml(teacher.role)} • ${count} lượt</div>
+              </div>
+            </div>
+            <div class="stat-bar-track">
+              <div class="stat-bar-fill" style="width:${pct}%;background:${barColor};"></div>
+            </div>
+            <div class="stat-score-pill">${count > 0 ? `${avg.toFixed(2)} đ` : "—"}</div>
+          </div>
+        `;
+      })
+      .join("");
+
+    $("statsFeedbackCount").textContent = `${feedbacks.length} góp ý`;
+    if (feedbacks.length === 0) {
+      $("statsFeedbackList").innerHTML = `<p class="muted-text" style="margin:0;">Chưa có góp ý nào được ghi nhận.</p>`;
+    } else {
+      $("statsFeedbackList").innerHTML = feedbacks
+        .map(
+          (fb) => `
+          <div class="stat-feedback-item">
+            <div class="stat-feedback-meta">${escapeHtml(fb.time)} ${fb.className ? `• ${escapeHtml(fb.className)}` : ""}</div>
+            <div>${escapeHtml(fb.text)}</div>
+          </div>
+        `
+        )
+        .join("");
+    }
+  }
+
+  function exportStatsCsv() {
+    if (latestStatsRows.length === 0) {
+      showToast("Chưa có dữ liệu để xuất CSV.");
+      return;
+    }
+    const headers = ["Thời gian gửi", "Lớp", "Học kỳ", ...config.teachers.map((t) => `${t.name} (TB)`), "Góp ý của phụ huynh"];
+    const escapeCsv = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
+    const lines = [headers.map(escapeCsv).join(",")];
+    latestStatsRows.forEach((r) => {
+      const row = [
+        r.submittedAt || "",
+        r.className || "",
+        r.term || "",
+        ...config.teachers.map((t) => (r.scores && typeof r.scores[t.name] === "number" ? r.scores[t.name] : "")),
+        r.feedback || ""
+      ];
+      lines.push(row.map(escapeCsv).join(","));
+    });
+    downloadTextFile(
+      `thong-ke-khao-sat-${new Date().toISOString().slice(0, 10)}.csv`,
+      "\uFEFF" + lines.join("\r\n"),
+      "text/csv;charset=utf-8;"
+    );
+  }
+
+  $("openStatsBtn").addEventListener("click", () => {
+    switchView("stats");
+    loadAndRenderStats();
+  });
+
+  $("backFromStatsBtn").addEventListener("click", () => {
+    switchView(state.prevViewBeforeStats || "cover");
+  });
+
+  $("refreshStatsBtn").addEventListener("click", loadAndRenderStats);
+  $("exportStatsCsvBtn").addEventListener("click", exportStatsCsv);
+
   $("openAdminBtn").addEventListener("click", openAdminModal);
   $("closeAdminBtn").addEventListener("click", closeAdminModal);
   $("cancelAdminBtn").addEventListener("click", closeAdminModal);
@@ -848,7 +1043,11 @@
 
   // Init
   renderHeaderAndCover();
-  if (new URLSearchParams(window.location.search).get("admin") === "1") {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("admin") === "1") {
     openAdminModal();
+  } else if (params.get("stats") === "1") {
+    switchView("stats");
+    loadAndRenderStats();
   }
 })();
