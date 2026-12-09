@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Phiếu Khảo Sát Độ Hài Lòng Phụ Huynh</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="bg-decoration" aria-hidden="true">
+    <div class="bg-orb bg-orb-1"></div>
+    <div class="bg-orb bg-orb-2"></div>
+  </div>
+
+  <!-- Top Navigation Bar -->
+  <header class="topbar" id="topbar">
+    <div class="topbar-inner">
+      <div class="brand" id="topbarBrand">
+        <div class="brand-logo" id="brandLogo">iS</div>
+        <div class="brand-text">
+          <span class="brand-school" id="topbarSchoolName">Hệ thống trường Hội nhập Quốc tế iSchool</span>
+          <span class="brand-meta" id="topbarMeta">LỚP KINDY 5.2 • HKI</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="progress-pill" id="globalProgressPill" hidden>
+          <div class="progress-pill-text">
+            <span id="globalProgressLabel">0/0 tiêu chí</span>
+            <strong id="globalProgressPercent">0%</strong>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="globalProgressFill"></div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="btn-icon-text"
+          id="openAdminBtn"
+          title="Chỉnh sửa thông tin trường & danh sách giáo viên"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+          <span class="hide-sm">Chỉnh sửa GV</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 1. WELCOME / COVER VIEW -->
+    <section class="view active" id="coverView">
+      <div class="cover-card">
+        <div class="cover-banner">
+          <div class="cover-badges">
+            <span class="badge badge-gold" id="coverBadge">Khảo sát chất lượng giáo dục</span>
+            <span class="badge badge-glass" id="coverTermBadge">LỚP KINDY 5.2 • HKI</span>
+          </div>
+          <h1 class="cover-title" id="coverTitle">
+            PHIẾU KHẢO SÁT ĐỘ HÀI LÒNG CỦA PHỤ HUYNH VỀ GIÁO VIÊN
+          </h1>
+          <p class="cover-school" id="coverSchool">Hệ thống trường Hội nhập Quốc tế iSchool</p>
+        </div>
+
+        <div class="cover-body">
+          <div class="welcome-letter" id="welcomeLetter"></div>
+
+          <div class="privacy-box">
+            <div class="privacy-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect width="18" height="11" x="3" y="11" rx="2" ry="2"/>
+                <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+              </svg>
+            </div>
+            <p id="privacyNoteText"></p>
+          </div>
+
+          <div class="teacher-preview-block">
+            <div class="teacher-preview-header">
+              <h2>Danh sách giáo viên trong phiếu khảo sát</h2>
+              <span class="teacher-count-pill" id="coverTeacherCount">8 giáo viên</span>
+            </div>
+            <div class="teacher-chips" id="coverTeacherChips"></div>
+          </div>
+
+          <div class="cover-footer">
+            <button type="button" class="btn btn-primary btn-lg" id="startSurveyBtn">
+              <span>Bắt đầu khảo sát</span>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 12h14"/>
+                <path d="m12 5 7 7-7 7"/>
+              </svg>
+            </button>
+            <span class="estimate-time">Thời gian dự kiến: ~2–3 phút</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. SURVEY WIZARD VIEW -->
+    <section class="view" id="surveyView">
+      <!-- Teacher Stepper Tabs -->
+      <nav class="stepper-wrap" aria-label="Danh sách giáo viên">
+        <div class="stepper" id="teacherStepper"></div>
+      </nav>
+
+      <!-- Active Step Container -->
+      <div id="stepContent"></div>
+
+      <!-- Bottom Wizard Navigation -->
+      <div class="wizard-nav" id="wizardNav">
+        <button type="button" class="btn btn-secondary" id="prevStepBtn">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m15 18-6-6 6-6"/>
+          </svg>
+          <span>Quay lại</span>
+        </button>
+
+        <div class="wizard-nav-right">
+          <button type="button" class="btn btn-primary" id="nextStepBtn">
+            <span id="nextStepLabel">Tiếp theo</span>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m9 18 6-6-6-6"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. THANK YOU VIEW -->
+    <section class="view" id="thankYouView">
+      <div class="thankyou-card">
+        <div class="success-ring">
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 6 9 17l-5-5"/>
+          </svg>
+        </div>
+        <h1 id="thankYouTitle">Xin chân thành cảm ơn Quý phụ huynh!</h1>
+        <p class="thankyou-subtitle" id="thankYouMessage"></p>
+
+        <div class="summary-box">
+          <h3>Tóm tắt kết quả đã ghi nhận</h3>
+          <div class="summary-grid" id="submissionSummaryGrid"></div>
+          <div class="summary-feedback" id="submissionFeedbackPreview" hidden></div>
+        </div>
+
+        <div class="thankyou-actions">
+          <button type="button" class="btn btn-secondary" id="downloadReceiptBtn">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" x2="12" y1="15" y2="3"/>
+            </svg>
+            <span>Tải bản sao kết quả (.json)</span>
+          </button>
+          <button type="button" class="btn btn-primary" id="restartSurveyBtn">
+            Thực hiện phiếu mới
+          </button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ADMIN / TEACHER EDITOR MODAL -->
+  <div class="modal-backdrop" id="adminModal" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="adminModalTitle">
+      <div class="modal-header">
+        <div>
+          <h2 id="adminModalTitle">Quản lý thông tin phiếu & Giáo viên</h2>
+          <p class="modal-subtitle">Thay đổi có hiệu lực ngay trên trình duyệt. Bạn có thể xuất file <code>config.js</code> để cập nhật vĩnh viễn.</p>
+        </div>
+        <button type="button" class="btn-close" id="closeAdminBtn" aria-label="Đóng">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-tabs">
+        <button type="button" class="modal-tab active" data-tab="teachers">Danh sách giáo viên</button>
+        <button type="button" class="modal-tab" data-tab="general">Thông tin chung & Webhook</button>
+        <button type="button" class="modal-tab" data-tab="responses">Phản hồi cục bộ (<span id="localRespCount">0</span>)</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Tab 1: Teachers -->
+        <div class="tab-panel active" id="tab-teachers">
+          <div class="panel-toolbar">
+            <span class="muted-text">Kéo hoặc bấm mũi tên để đổi thứ tự hiển thị</span>
+            <button type="button" class="btn btn-primary btn-sm" id="addTeacherBtn">+ Thêm giáo viên</button>
+          </div>
+          <div class="admin-teacher-list" id="adminTeacherList"></div>
+        </div>
+
+        <!-- Tab 2: General Info -->
+        <div class="tab-panel" id="tab-general">
+          <div class="form-grid">
+            <div class="field">
+              <label for="cfgSchoolName">Tên trường / Hệ thống</label>
+              <input type="text" id="cfgSchoolName" />
+            </div>
+            <div class="field">
+              <label for="cfgTitle">Tiêu đề phiếu khảo sát</label>
+              <input type="text" id="cfgTitle" />
+            </div>
+            <div class="field">
+              <label for="cfgClassName">Tên lớp</label>
+              <input type="text" id="cfgClassName" placeholder="VD: LỚP KINDY 5.2" />
+            </div>
+            <div class="field">
+              <label for="cfgTerm">Học kỳ & Năm học</label>
+              <input type="text" id="cfgTerm" placeholder="VD: HKI • NĂM HỌC 2023 - 2024" />
+            </div>
+            <div class="field field-full">
+              <label for="cfgWebhookUrl">Webhook / Google Apps Script URL (tùy chọn)</label>
+              <input type="url" id="cfgWebhookUrl" placeholder="https://script.google.com/macros/s/.../exec" />
+              <small>Nếu để trống, kết quả sẽ được lưu tạm trên trình duyệt (tab Phản hồi cục bộ) để bạn kiểm thử.</small>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Local Responses -->
+        <div class="tab-panel" id="tab-responses">
+          <div class="panel-toolbar">
+            <span class="muted-text">Các lượt gửi thử trên trình duyệt này</span>
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="btn btn-secondary btn-sm" id="exportResponsesBtn">Xuất CSV/JSON</button>
+              <button type="button" class="btn btn-danger-ghost btn-sm" id="clearResponsesBtn">Xóa tất cả</button>
+            </div>
+          </div>
+          <div id="localResponsesList" class="responses-list"></div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <div class="modal-footer-left">
+          <button type="button" class="btn btn-danger-ghost btn-sm" id="resetDefaultConfigBtn">Khôi phục mặc định</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="exportConfigJsBtn">Tải config.js</button>
+        </div>
+        <div class="modal-footer-right">
+          <button type="button" class="btn btn-secondary" id="cancelAdminBtn">Hủy</button>
+          <button type="button" class="btn btn-primary" id="saveAdminBtn">Lưu thay đổi</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast notification -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

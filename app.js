@@ -1,0 +1,848 @@
+(() => {
+  "use strict";
+
+  const STORAGE_KEYS = {
+    CONFIG: "ischool_survey_custom_config_v1",
+    DRAFT: "ischool_survey_draft_answers_v1",
+    RESPONSES: "ischool_survey_local_responses_v1"
+  };
+
+  const DEFAULT_CONFIG = structuredClone(window.SURVEY_CONFIG);
+
+  let config = loadConfig();
+  let state = {
+    currentView: "cover", // "cover" | "survey" | "thankyou"
+    currentStep: 0, // 0..teachers.length-1 = teacher steps, teachers.length = feedback & submit
+    answers: loadDraftAnswers(), // { [teacherId]: { [criterionIndex]: number } }
+    feedback: loadDraftFeedback(),
+    lastSubmission: null,
+    draftTeachers: []
+  };
+
+  // DOM helpers
+  const $ = (id) => document.getElementById(id);
+
+  function loadConfig() {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.CONFIG);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && Array.isArray(parsed.teachers) && parsed.school) {
+          return parsed;
+        }
+      }
+    } catch (e) {
+      console.warn("Không thể đọc cấu hình đã lưu:", e);
+    }
+    return structuredClone(DEFAULT_CONFIG);
+  }
+
+  function loadDraftAnswers() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.DRAFT);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return parsed.answers || {};
+      }
+    } catch (_) {}
+    return {};
+  }
+
+  function loadDraftFeedback() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.DRAFT);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return parsed.feedback || "";
+      }
+    } catch (_) {}
+    return "";
+  }
+
+  function saveDraft() {
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.DRAFT,
+        JSON.stringify({ answers: state.answers, feedback: state.feedback })
+      );
+    } catch (_) {}
+  }
+
+  function getInitials(name) {
+    const parts = (name || "GV").trim().split(/\s+/);
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function getCriteriaForTeacher(teacher) {
+    return config.criteriaSets[teacher.criteriaType] || config.criteriaSets.subject || [];
+  }
+
+  function getTeacherProgress(teacher) {
+    const criteria = getCriteriaForTeacher(teacher);
+    const ans = state.answers[teacher.id] || {};
+    let answered = 0;
+    for (let i = 0; i < criteria.length; i++) {
+      if (typeof ans[i] === "number") answered++;
+    }
+    return { answered, total: criteria.length, complete: answered === criteria.length && criteria.length > 0 };
+  }
+
+  function getGlobalProgress() {
+    let answered = 0;
+    let total = 0;
+    for (const t of config.teachers) {
+      const p = getTeacherProgress(t);
+      answered += p.answered;
+      total += p.total;
+    }
+    const percent = total > 0 ? Math.round((answered / total) * 100) : 0;
+    return { answered, total, percent };
+  }
+
+  function showToast(message) {
+    const toast = $("toast");
+    toast.textContent = message;
+    toast.classList.add("show");
+    clearTimeout(showToast._timer);
+    showToast._timer = setTimeout(() => toast.classList.remove("show"), 2800);
+  }
+
+  function switchView(viewName) {
+    state.currentView = viewName;
+    $("coverView").classList.toggle("active", viewName === "cover");
+    $("surveyView").classList.toggle("active", viewName === "survey");
+    $("thankYouView").classList.toggle("active", viewName === "thankyou");
+    $("globalProgressPill").hidden = viewName !== "survey";
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  // Render Topbar & Cover
+  function renderHeaderAndCover() {
+    const { school, teachers } = config;
+
+    // Brand logo
+    const logoEl = $("brandLogo");
+    if (school.logoUrl) {
+      logoEl.innerHTML = `<img src="${escapeHtml(school.logoUrl)}" alt="Logo" />`;
+    } else {
+      logoEl.textContent = school.logoText || "iS";
+    }
+
+    $("topbarSchoolName").textContent = school.name;
+    $("topbarMeta").textContent = `${school.className} • ${school.term}`;
+
+    $("coverBadge").textContent = school.badge || "Khảo sát chất lượng";
+    $("coverTermBadge").textContent = `${school.className} • ${school.term}`;
+    $("coverTitle").textContent = school.title;
+    $("coverSchool").textContent = school.name;
+
+    $("welcomeLetter").innerHTML = (school.welcomeParagraphs || [])
+      .map((p) => `<p>${escapeHtml(p)}</p>`)
+      .join("");
+
+    $("privacyNoteText").textContent = school.privacyNote;
+    $("coverTeacherCount").textContent = `${teachers.length} giáo viên`;
+
+    $("coverTeacherChips").innerHTML = teachers
+      .map((t) => {
+        const avatar = t.avatarUrl
+          ? `<img src="${escapeHtml(t.avatarUrl)}" alt="${escapeHtml(t.name)}" />`
+          : escapeHtml(getInitials(t.name));
+        return `
+          <div class="teacher-chip">
+            <div class="teacher-chip-avatar">${avatar}</div>
+            <div class="teacher-chip-info">
+              <div class="teacher-chip-role">${escapeHtml(t.role)}</div>
+              <div class="teacher-chip-name">${escapeHtml(t.name)}</div>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    updateGlobalProgressUI();
+  }
+
+  function updateGlobalProgressUI() {
+    const { answered, total, percent } = getGlobalProgress();
+    $("globalProgressLabel").textContent = `${answered}/${total} tiêu chí`;
+    $("globalProgressPercent").textContent = `${percent}%`;
+    $("globalProgressFill").style.width = `${percent}%`;
+  }
+
+  // Render Stepper
+  function renderStepper() {
+    const stepper = $("teacherStepper");
+    const items = config.teachers.map((t, idx) => {
+      const prog = getTeacherProgress(t);
+      const isActive = state.currentStep === idx;
+      const badgeText = prog.complete ? "✓" : `${prog.answered}/${prog.total}`;
+      const shortName = t.name.split(/\s+/).slice(-2).join(" ");
+      return `
+        <button type="button" class="step-pill ${isActive ? "active" : ""} ${prog.complete ? "complete" : ""}" data-step="${idx}">
+          <span>${idx + 1}. ${escapeHtml(shortName)}</span>
+          <span class="step-pill-badge">${badgeText}</span>
+        </button>
+      `;
+    });
+
+    const feedbackIdx = config.teachers.length;
+    const isFeedbackActive = state.currentStep === feedbackIdx;
+    items.push(`
+      <button type="button" class="step-pill ${isFeedbackActive ? "active" : ""}" data-step="${feedbackIdx}">
+        <span>Góp ý & Gửi</span>
+      </button>
+    `);
+
+    stepper.innerHTML = items.join("");
+
+    // Scroll active pill into view
+    const activePill = stepper.querySelector(".step-pill.active");
+    if (activePill) {
+      activePill.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+    }
+  }
+
+  // Render Active Step
+  function renderStep() {
+    renderStepper();
+    updateGlobalProgressUI();
+
+    const container = $("stepContent");
+    const totalTeachers = config.teachers.length;
+
+    if (state.currentStep < totalTeachers) {
+      renderTeacherStep(container, config.teachers[state.currentStep]);
+    } else {
+      renderFeedbackStep(container);
+    }
+
+    // Update bottom nav buttons
+    const prevBtn = $("prevStepBtn");
+    const nextBtn = $("nextStepBtn");
+    const nextLabel = $("nextStepLabel");
+
+    prevBtn.disabled = state.currentStep === 0;
+
+    if (state.currentStep < totalTeachers - 1) {
+      nextBtn.style.display = "inline-flex";
+      const nextTeacher = config.teachers[state.currentStep + 1];
+      const nextShort = nextTeacher.name.split(/\s+/).slice(-2).join(" ");
+      nextLabel.textContent = `Tiếp: ${nextShort}`;
+    } else if (state.currentStep === totalTeachers - 1) {
+      nextBtn.style.display = "inline-flex";
+      nextLabel.textContent = "Đến phần Góp ý & Gửi";
+    } else {
+      nextBtn.style.display = "none";
+    }
+  }
+
+  function renderTeacherStep(container, teacher) {
+    const criteria = getCriteriaForTeacher(teacher);
+    const ans = state.answers[teacher.id] || {};
+    const prog = getTeacherProgress(teacher);
+
+    const avatarHtml = teacher.avatarUrl
+      ? `<img src="${escapeHtml(teacher.avatarUrl)}" alt="${escapeHtml(teacher.name)}" />`
+      : escapeHtml(getInitials(teacher.name));
+
+    const phoneHtml = teacher.phone
+      ? `<a class="teacher-hero-phone" href="tel:${escapeHtml(teacher.phone.replace(/\s+/g, ""))}">
+           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+             <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>
+           </svg>
+           SĐT: ${escapeHtml(teacher.phone)}
+         </a>`
+      : "";
+
+    const criteriaHtml = criteria
+      .map((text, cIdx) => {
+        const selectedVal = ans[cIdx];
+        const isAnswered = typeof selectedVal === "number";
+
+        const optionsHtml = config.ratingScale
+          .map((opt) => {
+            const isSel = selectedVal === opt.value;
+            return `
+              <button
+                type="button"
+                class="rating-btn ${isSel ? "selected" : ""}"
+                data-teacher-id="${escapeHtml(teacher.id)}"
+                data-criterion="${cIdx}"
+                data-value="${opt.value}"
+                data-color="${opt.color}"
+                aria-pressed="${isSel}"
+              >
+                <span class="rating-score">${escapeHtml(opt.shortLabel)}</span>
+                <span class="rating-label">${escapeHtml(opt.label)}</span>
+              </button>
+            `;
+          })
+          .join("");
+
+        return `
+          <div class="criterion-card ${isAnswered ? "answered" : ""}" id="criterion-${escapeHtml(teacher.id)}-${cIdx}">
+            <div class="criterion-header">
+              <div class="criterion-num">${cIdx + 1}</div>
+              <p class="criterion-text">
+                ${escapeHtml(text)}
+                ${teacher.required ? '<span class="required-star" title="Bắt buộc">*</span>' : ""}
+              </p>
+            </div>
+            <div class="rating-options">${optionsHtml}</div>
+          </div>
+        `;
+      })
+      .join("");
+
+    container.innerHTML = `
+      <div class="teacher-hero-card">
+        <div class="teacher-hero-left">
+          <div class="teacher-avatar-lg">${avatarHtml}</div>
+          <div>
+            <span class="teacher-role-tag">${escapeHtml(teacher.role)}</span>
+            <h2 class="teacher-hero-name">${escapeHtml(teacher.name)}</h2>
+            ${phoneHtml}
+          </div>
+        </div>
+        <div class="teacher-hero-status">
+          <span class="status-counter ${prog.complete ? "done" : ""}">
+            ${prog.complete ? "✓ Đã hoàn thành" : `Đã đánh giá ${prog.answered}/${prog.total}`}
+          </span>
+        </div>
+      </div>
+      <div class="criteria-list">${criteriaHtml}</div>
+    `;
+  }
+
+  function renderFeedbackStep(container) {
+    const checklistHtml = config.teachers
+      .map((t, idx) => {
+        const prog = getTeacherProgress(t);
+        return `
+          <div class="review-item ${prog.complete ? "complete" : "incomplete"}">
+            <div>
+              <strong>${escapeHtml(t.name)}</strong>
+              <div style="font-size:12px;color:var(--ink-muted)">
+                ${escapeHtml(t.role)} • ${prog.answered}/${prog.total} tiêu chí
+              </div>
+            </div>
+            <button type="button" class="review-jump-btn" data-jump-step="${idx}">
+              ${prog.complete ? "Xem lại" : "Điền ngay"}
+            </button>
+          </div>
+        `;
+      })
+      .join("");
+
+    const globalProg = getGlobalProgress();
+    const allReady = globalProg.answered === globalProg.total;
+
+    container.innerHTML = `
+      <div class="feedback-card">
+        <h2>Góp ý & Hoàn tất khảo sát</h2>
+        <p>${escapeHtml(config.feedbackQuestion.label)}</p>
+        <textarea
+          id="feedbackTextarea"
+          class="feedback-textarea"
+          placeholder="${escapeHtml(config.feedbackQuestion.placeholder)}"
+        >${escapeHtml(state.feedback)}</textarea>
+
+        <div class="review-checklist">
+          <h3>Kiểm tra tiến độ đánh giá (${globalProg.answered}/${globalProg.total} tiêu chí)</h3>
+          <div class="review-items">${checklistHtml}</div>
+        </div>
+
+        <div style="margin-top:24px;display:flex;justify-content:flex-end;">
+          <button type="button" class="btn btn-primary btn-lg" id="submitSurveyBtn">
+            ${allReady ? "Gửi phiếu đánh giá" : "Kiểm tra & Gửi phiếu"}
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4Z"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    `;
+
+    $("feedbackTextarea").addEventListener("input", (e) => {
+      state.feedback = e.target.value;
+      saveDraft();
+    });
+
+    $("submitSurveyBtn").addEventListener("click", handleSubmitSurvey);
+  }
+
+  // Handle Submission
+  async function handleSubmitSurvey() {
+    // Validate required teachers
+    for (let tIdx = 0; tIdx < config.teachers.length; tIdx++) {
+      const t = config.teachers[tIdx];
+      if (!t.required) continue;
+      const criteria = getCriteriaForTeacher(t);
+      const ans = state.answers[t.id] || {};
+      for (let cIdx = 0; cIdx < criteria.length; cIdx++) {
+        if (typeof ans[cIdx] !== "number") {
+          state.currentStep = tIdx;
+          renderStep();
+          switchView("survey");
+          const missingCard = $(`criterion-${t.id}-${cIdx}`);
+          if (missingCard) {
+            missingCard.classList.add("missing-highlight");
+            missingCard.scrollIntoView({ behavior: "smooth", block: "center" });
+          }
+          showToast(`Vui lòng hoàn thành tiêu chí ${cIdx + 1} cho ${t.name}`);
+          return;
+        }
+      }
+    }
+
+    // Build payload
+    const teacherResults = config.teachers.map((t) => {
+      const criteria = getCriteriaForTeacher(t);
+      const ans = state.answers[t.id] || {};
+      const scores = criteria.map((label, idx) => ({
+        criterion: label,
+        score: ans[idx]
+      }));
+      const avg =
+        scores.length > 0
+          ? Number((scores.reduce((sum, s) => sum + s.score, 0) / scores.length).toFixed(2))
+          : 0;
+      return {
+        id: t.id,
+        role: t.role,
+        name: t.name,
+        phone: t.phone,
+        averageScore: avg,
+        scores
+      };
+    });
+
+    const payload = {
+      submittedAt: new Date().toISOString(),
+      school: config.school.name,
+      className: config.school.className,
+      term: config.school.term,
+      teachers: teacherResults,
+      feedback: state.feedback.trim()
+    };
+
+    const submitBtn = $("submitSurveyBtn");
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Đang gửi...";
+    }
+
+    // Optional Webhook
+    if (config.submission && config.submission.webhookUrl) {
+      try {
+        await fetch(config.submission.webhookUrl, {
+          method: "POST",
+          mode: "no-cors",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+      } catch (err) {
+        console.error("Webhook error:", err);
+        showToast("Không thể gửi tới Webhook, đã lưu kết quả cục bộ.");
+      }
+    }
+
+    // Save locally for demo/inspection
+    try {
+      const existing = JSON.parse(localStorage.getItem(STORAGE_KEYS.RESPONSES) || "[]");
+      existing.unshift(payload);
+      localStorage.setItem(STORAGE_KEYS.RESPONSES, JSON.stringify(existing.slice(0, 50)));
+    } catch (_) {}
+
+    state.lastSubmission = payload;
+    state.answers = {};
+    state.feedback = "";
+    saveDraft();
+
+    renderThankYou(payload);
+    switchView("thankyou");
+  }
+
+  function renderThankYou(payload) {
+    $("thankYouTitle").textContent = config.school.thankYouTitle;
+    $("thankYouMessage").textContent = config.school.thankYouMessage;
+
+    $("submissionSummaryGrid").innerHTML = payload.teachers
+      .map(
+        (t) => `
+        <div class="summary-teacher-card">
+          <div>
+            <div style="font-size:11px;font-weight:700;color:var(--primary);text-transform:uppercase">${escapeHtml(t.role)}</div>
+            <div style="font-size:13.5px;font-weight:700">${escapeHtml(t.name)}</div>
+          </div>
+          <span class="summary-score-badge">${t.averageScore}/10 đ</span>
+        </div>
+      `
+      )
+      .join("");
+
+    const fbEl = $("submissionFeedbackPreview");
+    if (payload.feedback) {
+      fbEl.hidden = false;
+      fbEl.innerHTML = `<strong>Góp ý của Quý phụ huynh:</strong> ${escapeHtml(payload.feedback)}`;
+    } else {
+      fbEl.hidden = true;
+    }
+  }
+
+  // Event Delegation for Survey
+  $("teacherStepper").addEventListener("click", (e) => {
+    const pill = e.target.closest("[data-step]");
+    if (!pill) return;
+    state.currentStep = Number(pill.dataset.step);
+    renderStep();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+
+  $("stepContent").addEventListener("click", (e) => {
+    const ratingBtn = e.target.closest(".rating-btn");
+    if (ratingBtn) {
+      const teacherId = ratingBtn.dataset.teacherId;
+      const cIdx = Number(ratingBtn.dataset.criterion);
+      const val = Number(ratingBtn.dataset.value);
+
+      if (!state.answers[teacherId]) state.answers[teacherId] = {};
+      state.answers[teacherId][cIdx] = val;
+      saveDraft();
+
+      // Update UI in place without losing scroll
+      const card = $(`criterion-${teacherId}-${cIdx}`);
+      if (card) {
+        card.classList.add("answered");
+        card.classList.remove("missing-highlight");
+        card.querySelectorAll(".rating-btn").forEach((btn) => {
+          const selected = Number(btn.dataset.value) === val;
+          btn.classList.toggle("selected", selected);
+          btn.setAttribute("aria-pressed", String(selected));
+        });
+      }
+
+      // Update counters & stepper
+      const teacher = config.teachers.find((t) => t.id === teacherId);
+      if (teacher) {
+        const prog = getTeacherProgress(teacher);
+        const counterEl = document.querySelector(".status-counter");
+        if (counterEl) {
+          counterEl.classList.toggle("done", prog.complete);
+          counterEl.textContent = prog.complete
+            ? "✓ Đã hoàn thành"
+            : `Đã đánh giá ${prog.answered}/${prog.total}`;
+        }
+      }
+      renderStepper();
+      updateGlobalProgressUI();
+      return;
+    }
+
+    const jumpBtn = e.target.closest("[data-jump-step]");
+    if (jumpBtn) {
+      state.currentStep = Number(jumpBtn.dataset.jumpStep);
+      renderStep();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  });
+
+  $("startSurveyBtn").addEventListener("click", () => {
+    if (config.teachers.length === 0) {
+      showToast("Chưa có giáo viên nào trong danh sách. Vui lòng thêm giáo viên.");
+      return;
+    }
+    state.currentStep = 0;
+    renderStep();
+    switchView("survey");
+  });
+
+  $("prevStepBtn").addEventListener("click", () => {
+    if (state.currentStep > 0) {
+      state.currentStep--;
+      renderStep();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  });
+
+  $("nextStepBtn").addEventListener("click", () => {
+    if (state.currentStep < config.teachers.length) {
+      state.currentStep++;
+      renderStep();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  });
+
+  $("restartSurveyBtn").addEventListener("click", () => {
+    state.currentStep = 0;
+    switchView("cover");
+  });
+
+  $("downloadReceiptBtn").addEventListener("click", () => {
+    if (!state.lastSubmission) return;
+    downloadTextFile(
+      `khao-sat-gv-${new Date().toISOString().slice(0, 10)}.json`,
+      JSON.stringify(state.lastSubmission, null, 2),
+      "application/json"
+    );
+  });
+
+  function downloadTextFile(filename, content, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  // ---------------- ADMIN / TEACHER EDITOR MODAL ----------------
+  function openAdminModal() {
+    state.draftTeachers = structuredClone(config.teachers);
+    $("cfgSchoolName").value = config.school.name || "";
+    $("cfgTitle").value = config.school.title || "";
+    $("cfgClassName").value = config.school.className || "";
+    $("cfgTerm").value = config.school.term || "";
+    $("cfgWebhookUrl").value = (config.submission && config.submission.webhookUrl) || "";
+
+    renderAdminTeacherList();
+    renderLocalResponses();
+    $("adminModal").hidden = false;
+  }
+
+  function closeAdminModal() {
+    $("adminModal").hidden = true;
+  }
+
+  function renderAdminTeacherList() {
+    const list = $("adminTeacherList");
+    if (state.draftTeachers.length === 0) {
+      list.innerHTML = `<p class="muted-text">Chưa có giáo viên nào. Bấm "+ Thêm giáo viên" để tạo mới.</p>`;
+      return;
+    }
+
+    list.innerHTML = state.draftTeachers
+      .map(
+        (t, idx) => `
+      <div class="admin-teacher-row" data-idx="${idx}">
+        <div class="admin-teacher-fields">
+          <div class="field">
+            <label>Chức danh / Bộ môn</label>
+            <input type="text" data-field="role" value="${escapeHtml(t.role)}" placeholder="VD: GV Chủ nhiệm" />
+          </div>
+          <div class="field">
+            <label>Họ và tên giáo viên</label>
+            <input type="text" data-field="name" value="${escapeHtml(t.name)}" placeholder="VD: Nguyễn Văn A" />
+          </div>
+          <div class="field">
+            <label>Số điện thoại</label>
+            <input type="text" data-field="phone" value="${escapeHtml(t.phone)}" placeholder="VD: 0901.234.567" />
+          </div>
+          <div class="field">
+            <label>Bộ tiêu chí</label>
+            <select data-field="criteriaType">
+              <option value="homeroom" ${t.criteriaType === "homeroom" ? "selected" : ""}>GV Chủ nhiệm (có ăn/ngủ/đưa đón)</option>
+              <option value="subject" ${t.criteriaType === "subject" ? "selected" : ""}>GV Bộ môn (Tiếng Anh, Mỹ thuật...)</option>
+            </select>
+          </div>
+          <div class="field field-full">
+            <label>Link ảnh đại diện (tùy chọn)</label>
+            <input type="url" data-field="avatarUrl" value="${escapeHtml(t.avatarUrl || "")}" placeholder="https://... (để trống sẽ tự tạo chữ cái đầu)" />
+          </div>
+        </div>
+        <div class="admin-teacher-controls">
+          <button type="button" class="mini-btn" data-action="up" title="Đưa lên" ${idx === 0 ? "disabled" : ""}>↑</button>
+          <button type="button" class="mini-btn" data-action="down" title="Đưa xuống" ${idx === state.draftTeachers.length - 1 ? "disabled" : ""}>↓</button>
+          <button type="button" class="mini-btn danger" data-action="delete" title="Xóa">✕</button>
+        </div>
+      </div>
+    `
+      )
+      .join("");
+  }
+
+  $("adminTeacherList").addEventListener("input", (e) => {
+    const row = e.target.closest(".admin-teacher-row");
+    if (!row) return;
+    const idx = Number(row.dataset.idx);
+    const field = e.target.dataset.field;
+    if (field && state.draftTeachers[idx]) {
+      state.draftTeachers[idx][field] = e.target.value;
+    }
+  });
+
+  $("adminTeacherList").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-action]");
+    if (!btn) return;
+    const row = btn.closest(".admin-teacher-row");
+    const idx = Number(row.dataset.idx);
+    const action = btn.dataset.action;
+
+    if (action === "up" && idx > 0) {
+      [state.draftTeachers[idx - 1], state.draftTeachers[idx]] = [
+        state.draftTeachers[idx],
+        state.draftTeachers[idx - 1]
+      ];
+      renderAdminTeacherList();
+    } else if (action === "down" && idx < state.draftTeachers.length - 1) {
+      [state.draftTeachers[idx + 1], state.draftTeachers[idx]] = [
+        state.draftTeachers[idx],
+        state.draftTeachers[idx + 1]
+      ];
+      renderAdminTeacherList();
+    } else if (action === "delete") {
+      state.draftTeachers.splice(idx, 1);
+      renderAdminTeacherList();
+    }
+  });
+
+  $("addTeacherBtn").addEventListener("click", () => {
+    state.draftTeachers.push({
+      id: "gv-" + Date.now(),
+      role: "GV Bộ môn",
+      name: "Giáo viên mới",
+      phone: "",
+      avatarUrl: "",
+      criteriaType: "subject",
+      required: true
+    });
+    renderAdminTeacherList();
+    const list = $("adminTeacherList");
+    list.lastElementChild?.scrollIntoView({ behavior: "smooth" });
+  });
+
+  function renderLocalResponses() {
+    let responses = [];
+    try {
+      responses = JSON.parse(localStorage.getItem(STORAGE_KEYS.RESPONSES) || "[]");
+    } catch (_) {}
+
+    $("localRespCount").textContent = responses.length;
+    const container = $("localResponsesList");
+    if (responses.length === 0) {
+      container.innerHTML = `<p class="muted-text">Chưa có lượt gửi nào trên trình duyệt này.</p>`;
+      return;
+    }
+
+    container.innerHTML = responses
+      .map((r, i) => {
+        const dt = new Date(r.submittedAt).toLocaleString("vi-VN");
+        const avgAll =
+          r.teachers.length > 0
+            ? (r.teachers.reduce((s, t) => s + t.averageScore, 0) / r.teachers.length).toFixed(2)
+            : "0";
+        return `
+          <div class="response-card">
+            <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
+              <strong>Phiếu #${responses.length - i} • ${escapeHtml(dt)}</strong>
+              <span style="color:var(--c-emerald);font-weight:700">TB: ${avgAll}/10đ</span>
+            </div>
+            <div style="color:var(--ink-secondary)">
+              ${r.teachers.map((t) => `${escapeHtml(t.name)}: <b>${t.averageScore}đ</b>`).join(" • ")}
+            </div>
+            ${r.feedback ? `<div style="margin-top:6px;font-style:italic">"${escapeHtml(r.feedback)}"</div>` : ""}
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  function buildUpdatedConfigFromModal() {
+    const updated = structuredClone(config);
+    updated.school.name = $("cfgSchoolName").value.trim() || DEFAULT_CONFIG.school.name;
+    updated.school.title = $("cfgTitle").value.trim() || DEFAULT_CONFIG.school.title;
+    updated.school.className = $("cfgClassName").value.trim() || DEFAULT_CONFIG.school.className;
+    updated.school.term = $("cfgTerm").value.trim() || DEFAULT_CONFIG.school.term;
+    updated.submission = updated.submission || {};
+    updated.submission.webhookUrl = $("cfgWebhookUrl").value.trim();
+    updated.teachers = state.draftTeachers.filter((t) => t.name.trim() !== "");
+    return updated;
+  }
+
+  $("saveAdminBtn").addEventListener("click", () => {
+    const updated = buildUpdatedConfigFromModal();
+    if (updated.teachers.length === 0) {
+      showToast("Cần ít nhất 1 giáo viên trong danh sách!");
+      return;
+    }
+    config = updated;
+    localStorage.setItem(STORAGE_KEYS.CONFIG, JSON.stringify(config));
+
+    if (state.currentStep > config.teachers.length) {
+      state.currentStep = 0;
+    }
+
+    renderHeaderAndCover();
+    if (state.currentView === "survey") renderStep();
+    closeAdminModal();
+    showToast("Đã lưu thông tin phiếu & danh sách giáo viên!");
+  });
+
+  $("exportConfigJsBtn").addEventListener("click", () => {
+    const updated = buildUpdatedConfigFromModal();
+    const content = `window.SURVEY_CONFIG = ${JSON.stringify(updated, null, 2)};\n`;
+    downloadTextFile("config.js", content, "application/javascript");
+    showToast("Đã tải xuống file config.js mới!");
+  });
+
+  $("resetDefaultConfigBtn").addEventListener("click", () => {
+    localStorage.removeItem(STORAGE_KEYS.CONFIG);
+    config = structuredClone(DEFAULT_CONFIG);
+    state.draftTeachers = structuredClone(config.teachers);
+    renderHeaderAndCover();
+    if (state.currentView === "survey") {
+      state.currentStep = 0;
+      renderStep();
+    }
+    openAdminModal();
+    showToast("Đã khôi phục cấu hình mặc định!");
+  });
+
+  $("exportResponsesBtn").addEventListener("click", () => {
+    const raw = localStorage.getItem(STORAGE_KEYS.RESPONSES) || "[]";
+    downloadTextFile("phan-hoi-phu-huynh.json", raw, "application/json");
+  });
+
+  $("clearResponsesBtn").addEventListener("click", () => {
+    localStorage.removeItem(STORAGE_KEYS.RESPONSES);
+    renderLocalResponses();
+    showToast("Đã xóa các phản hồi cục bộ.");
+  });
+
+  // Modal Tabs & Close
+  document.querySelectorAll(".modal-tab").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      document.querySelectorAll(".modal-tab").forEach((t) => t.classList.remove("active"));
+      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+      tab.classList.add("active");
+      $(`tab-${tab.dataset.tab}`).classList.add("active");
+    });
+  });
+
+  $("openAdminBtn").addEventListener("click", openAdminModal);
+  $("closeAdminBtn").addEventListener("click", closeAdminModal);
+  $("cancelAdminBtn").addEventListener("click", closeAdminModal);
+  $("adminModal").addEventListener("click", (e) => {
+    if (e.target === $("adminModal")) closeAdminModal();
+  });
+
+  // Init
+  renderHeaderAndCover();
+  if (new URLSearchParams(window.location.search).get("admin") === "1") {
+    openAdminModal();
+  }
+})();
