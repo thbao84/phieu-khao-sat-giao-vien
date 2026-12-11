@@ -4,19 +4,72 @@
   const STORAGE_KEYS = {
     CONFIG: "ischool_survey_custom_config_v1",
     DRAFT: "ischool_survey_draft_answers_v1",
-    RESPONSES: "ischool_survey_local_responses_v1"
+    RESPONSES: "ischool_survey_local_responses_v1",
+    SELECTED_CLASS: "ischool_survey_selected_class_v1"
   };
 
   const DEFAULT_CONFIG = structuredClone(window.SURVEY_CONFIG);
 
-  let config = loadConfig();
+  function ensureGradeLevels(cfg) {
+    if (!cfg) return structuredClone(DEFAULT_CONFIG);
+    if (!Array.isArray(cfg.gradeLevels) || cfg.gradeLevels.length === 0) {
+      cfg.gradeLevels = structuredClone(DEFAULT_CONFIG.gradeLevels || []);
+      // Migrate legacy teachers/className into first class if needed
+      if (cfg.gradeLevels.length > 0 && cfg.gradeLevels[0].classes.length > 0 && Array.isArray(cfg.teachers) && cfg.teachers.length > 0) {
+        cfg.gradeLevels[0].classes[0].name = cfg.school?.className || cfg.gradeLevels[0].classes[0].name;
+        cfg.gradeLevels[0].classes[0].teachers = structuredClone(cfg.teachers);
+      }
+    }
+    if (!cfg.defaultGradeLevelId && cfg.gradeLevels[0]) {
+      cfg.defaultGradeLevelId = cfg.gradeLevels[0].id;
+    }
+    if (!cfg.defaultClassId && cfg.gradeLevels[0]?.classes?.[0]) {
+      cfg.defaultClassId = cfg.gradeLevels[0].classes[0].id;
+    }
+    return cfg;
+  }
+
+  let config = ensureGradeLevels(loadConfig());
+
+  function loadSelectedClassIds() {
+    const urlParams = new URLSearchParams(window.location.search);
+    const paramGrade = urlParams.get("khoi");
+    const paramClass = urlParams.get("lop");
+
+    let saved = null;
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.SELECTED_CLASS);
+      if (raw) saved = JSON.parse(raw);
+    } catch (_) {}
+
+    const gradeId = paramGrade || saved?.gradeId || config.defaultGradeLevelId || config.gradeLevels[0]?.id || "";
+    const grade = config.gradeLevels.find((g) => g.id === gradeId) || config.gradeLevels[0];
+    const classId = paramClass || saved?.classId || config.defaultClassId || grade?.classes?.[0]?.id || "";
+    const cls = grade?.classes?.find((c) => c.id === classId) || grade?.classes?.[0];
+
+    return {
+      gradeId: grade ? grade.id : "",
+      classId: cls ? cls.id : ""
+    };
+  }
+
+  const initialSelection = loadSelectedClassIds();
+
   let state = {
-    currentView: "cover", // "cover" | "survey" | "thankyou"
+    currentView: "cover", // "cover" | "survey" | "thankyou" | "stats"
     currentStep: 0, // 0..teachers.length-1 = teacher steps, teachers.length = feedback & submit
-    answers: loadDraftAnswers(), // { [teacherId]: { [criterionIndex]: number } }
+    selectedGradeId: initialSelection.gradeId,
+    selectedClassId: initialSelection.classId,
+    answers: loadDraftAnswers(), // { [classId]: { [teacherId]: { [criterionIndex]: number } } } hoặc legacy
     feedback: loadDraftFeedback(),
     lastSubmission: null,
-    draftTeachers: []
+    draftGradeLevels: [],
+    adminGradeId: "",
+    adminClassId: "",
+    statsGradeFilter: "all",
+    statsClassFilter: "all",
+    statsTeacherFilter: "all",
+    statsSort: "score"
   };
 
   // DOM helpers
@@ -27,7 +80,14 @@
       const saved = localStorage.getItem(STORAGE_KEYS.CONFIG);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed && Array.isArray(parsed.teachers) && parsed.school) {
+        const savedVersion = Number(parsed && parsed.configVersion) || 0;
+        const currentVersion = Number(DEFAULT_CONFIG.configVersion) || 0;
+        if (savedVersion < currentVersion) {
+          // Cấu hình lưu trên trình duyệt đã cũ so với config.js -> dùng config.js mới
+          localStorage.removeItem(STORAGE_KEYS.CONFIG);
+          return structuredClone(DEFAULT_CONFIG);
+        }
+        if (parsed && parsed.school && (Array.isArray(parsed.gradeLevels) || Array.isArray(parsed.teachers))) {
           if ((!parsed.submission || !parsed.submission.webhookUrl) && DEFAULT_CONFIG.submission?.webhookUrl) {
             parsed.submission = { ...(parsed.submission || {}), webhookUrl: DEFAULT_CONFIG.submission.webhookUrl };
           }
@@ -38,6 +98,50 @@
       console.warn("Không thể đọc cấu hình đã lưu:", e);
     }
     return structuredClone(DEFAULT_CONFIG);
+  }
+
+  function getActiveGrade() {
+    const grades = config.gradeLevels || [];
+    return grades.find((g) => g.id === state.selectedGradeId) || grades[0] || null;
+  }
+
+  function getActiveClass() {
+    const grade = getActiveGrade();
+    if (!grade || !Array.isArray(grade.classes) || grade.classes.length === 0) return null;
+    return grade.classes.find((c) => c.id === state.selectedClassId) || grade.classes[0];
+  }
+
+  function getActiveTeachers() {
+    const cls = getActiveClass();
+    if (cls && Array.isArray(cls.teachers)) return cls.teachers;
+    return config.teachers || [];
+  }
+
+  function getActiveClassName() {
+    const cls = getActiveClass();
+    return (cls && cls.name) || config.school?.className || "";
+  }
+
+  function getActiveGradeName() {
+    const grade = getActiveGrade();
+    return (grade && grade.name) || "";
+  }
+
+  function saveSelectedClass() {
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.SELECTED_CLASS,
+        JSON.stringify({ gradeId: state.selectedGradeId, classId: state.selectedClassId })
+      );
+    } catch (_) {}
+  }
+
+  function getClassAnswersMap() {
+    const classId = state.selectedClassId || "default";
+    if (!state.answers[classId] || typeof state.answers[classId] !== "object") {
+      state.answers[classId] = {};
+    }
+    return state.answers[classId];
   }
 
   function loadDraftAnswers() {
@@ -71,12 +175,6 @@
     } catch (_) {}
   }
 
-  function getInitials(name) {
-    const parts = (name || "GV").trim().split(/\s+/);
-    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-  }
-
   const PLACEHOLDER_AVATAR = "images/teacher-placeholder.svg";
 
   function renderTeacherAvatarImg(teacher) {
@@ -93,13 +191,49 @@
       .replace(/'/g, "&#39;");
   }
 
+  // Chức danh giáo viên → criteriaType + nhãn hiển thị
+  const ROLE_OPTIONS = [
+    { value: "homeroom", label: "Giáo viên chủ nhiệm" },
+    { value: "subject", label: "Giáo viên bộ môn" },
+    { value: "baomau", label: "Bảo mẫu" }
+  ];
+
+  function normalizeCriteriaType(typeOrRole) {
+    const s = String(typeOrRole || "").toLowerCase().trim();
+    if (s === "homeroom" || /chủ nhiệm|gvcn|chu nhiem/.test(s)) return "homeroom";
+    if (s === "baomau" || /bảo mẫu|bao mau|bảo mẫu|nanny|caregiver/.test(s)) return "baomau";
+    return "subject";
+  }
+
+  function roleLabelFromType(criteriaType) {
+    const opt = ROLE_OPTIONS.find((o) => o.value === criteriaType);
+    return opt ? opt.label : "Giáo viên bộ môn";
+  }
+
+  // Bộ câu hỏi riêng của từng lớp (cls.criteria.homeroom / subject / baomau).
+  // Lớp nào chưa có thì dùng bộ câu hỏi chung config.criteriaSets.
+  function getCriteriaForClass(cls, criteriaType) {
+    const type = normalizeCriteriaType(criteriaType);
+    const own = cls && cls.criteria;
+    if (own && Array.isArray(own[type]) && own[type].length > 0) return own[type];
+    // Bảo mẫu tạm thời fallback sang subject nếu lớp chưa cấu hình riêng
+    if (type === "baomau" && own && Array.isArray(own.subject) && own.subject.length > 0) return own.subject;
+    if (own && Array.isArray(own.subject) && own.subject.length > 0 && type !== "homeroom") return own.subject;
+    const shared = config.criteriaSets || {};
+    if (shared[type] && shared[type].length) return shared[type];
+    if (type === "baomau" && shared.subject) return shared.subject;
+    return shared.subject || shared.homeroom || [];
+  }
+
   function getCriteriaForTeacher(teacher) {
-    return config.criteriaSets[teacher.criteriaType] || config.criteriaSets.subject || [];
+    const type = teacher.criteriaType || normalizeCriteriaType(teacher.role);
+    return getCriteriaForClass(getActiveClass(), type);
   }
 
   function getTeacherProgress(teacher) {
     const criteria = getCriteriaForTeacher(teacher);
-    const ans = state.answers[teacher.id] || {};
+    const classAns = getClassAnswersMap();
+    const ans = classAns[teacher.id] || {};
     let answered = 0;
     for (let i = 0; i < criteria.length; i++) {
       if (typeof ans[i] === "number") answered++;
@@ -108,9 +242,10 @@
   }
 
   function getGlobalProgress() {
+    const teachers = getActiveTeachers();
     let answered = 0;
     let total = 0;
-    for (const t of config.teachers) {
+    for (const t of teachers) {
       const p = getTeacherProgress(t);
       answered += p.answered;
       total += p.total;
@@ -121,6 +256,7 @@
 
   function showToast(message) {
     const toast = $("toast");
+    if (!toast) return;
     toast.textContent = message;
     toast.classList.add("show");
     clearTimeout(showToast._timer);
@@ -132,70 +268,119 @@
       state.prevViewBeforeStats = viewName;
     }
     state.currentView = viewName;
-    $("coverView").classList.toggle("active", viewName === "cover");
-    $("surveyView").classList.toggle("active", viewName === "survey");
-    $("thankYouView").classList.toggle("active", viewName === "thankyou");
-    $("statsView").classList.toggle("active", viewName === "stats");
-    $("globalProgressPill").hidden = viewName !== "survey";
+    $("coverView")?.classList.toggle("active", viewName === "cover");
+    $("surveyView")?.classList.toggle("active", viewName === "survey");
+    $("thankYouView")?.classList.toggle("active", viewName === "thankyou");
+    $("statsView")?.classList.toggle("active", viewName === "stats");
+    if ($("globalProgressPill")) {
+      $("globalProgressPill").hidden = viewName !== "survey";
+    }
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function renderParentClassSelectors() {
+    const gradeSelect = $("parentGradeSelect");
+    const classSelect = $("parentClassSelect");
+    if (!gradeSelect || !classSelect) return;
+
+    const grades = config.gradeLevels || [];
+    gradeSelect.innerHTML = grades
+      .map((g) => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`)
+      .join("");
+
+    const activeGrade = getActiveGrade();
+    if (activeGrade) {
+      state.selectedGradeId = activeGrade.id;
+      gradeSelect.value = activeGrade.id;
+    }
+
+    const classes = (activeGrade && activeGrade.classes) || [];
+    classSelect.innerHTML = classes
+      .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`)
+      .join("");
+
+    const activeClass = getActiveClass();
+    if (activeClass) {
+      state.selectedClassId = activeClass.id;
+      classSelect.value = activeClass.id;
+    }
   }
 
   // Render Topbar & Cover
   function renderHeaderAndCover() {
-    const { school, teachers } = config;
+    const { school } = config;
+    const teachers = getActiveTeachers();
+    const className = getActiveClassName();
+    const gradeName = getActiveGradeName();
 
-    // Brand logo
+    renderParentClassSelectors();
+
     const logoEl = $("brandLogo");
-    if (school.logoUrl) {
-      logoEl.innerHTML = `<img src="${escapeHtml(school.logoUrl)}" alt="Logo" />`;
-    } else {
-      logoEl.textContent = school.logoText || "iS";
+    if (logoEl) {
+      if (school.logoUrl) {
+        logoEl.innerHTML = `<img src="${escapeHtml(school.logoUrl)}" alt="Logo" />`;
+      } else {
+        logoEl.textContent = school.logoText || "iS";
+      }
     }
 
-    $("topbarSchoolName").textContent = school.name;
-    $("topbarMeta").textContent = `${school.className} • ${school.term}`;
+    if ($("topbarSchoolName")) $("topbarSchoolName").textContent = school.name;
+    const metaLabel = gradeName ? `${gradeName} • ${className} • ${school.term}` : `${className} • ${school.term}`;
+    if ($("topbarMeta")) {
+      $("topbarMeta").textContent = document.body.dataset.page === "admin" ? "Trang Quản lý & Thống kê" : metaLabel;
+    }
 
-    $("coverBadge").textContent = school.badge || "Khảo sát chất lượng";
-    $("coverTermBadge").textContent = `${school.className} • ${school.term}`;
-    $("coverTitle").textContent = school.title;
-    $("coverSchool").textContent = school.name;
+    if ($("coverBadge")) $("coverBadge").textContent = school.badge || "Khảo sát chất lượng";
+    if ($("coverTermBadge")) $("coverTermBadge").textContent = `${className} • ${school.term}`;
+    if ($("coverTitle")) $("coverTitle").textContent = school.title;
+    if ($("coverSchool")) $("coverSchool").textContent = school.name;
 
-    $("welcomeLetter").innerHTML = (school.welcomeParagraphs || [])
-      .map((p) => `<p>${escapeHtml(p)}</p>`)
-      .join("");
+    if ($("welcomeLetter")) {
+      $("welcomeLetter").innerHTML = (school.welcomeParagraphs || [])
+        .map((p) => `<p>${escapeHtml(p)}</p>`)
+        .join("");
+    }
 
-    $("privacyNoteText").textContent = school.privacyNote;
-    $("coverTeacherCount").textContent = `${teachers.length} giáo viên`;
+    if ($("privacyNoteText")) $("privacyNoteText").textContent = school.privacyNote;
+    if ($("coverTeacherCount")) $("coverTeacherCount").textContent = `${teachers.length} giáo viên`;
 
-    $("coverTeacherChips").innerHTML = teachers
-      .map((t) => {
-        const avatar = renderTeacherAvatarImg(t);
-        return `
-          <div class="teacher-chip">
-            <div class="teacher-chip-avatar">${avatar}</div>
-            <div class="teacher-chip-info">
-              <div class="teacher-chip-role">${escapeHtml(t.role)}</div>
-              <div class="teacher-chip-name">${escapeHtml(t.name)}</div>
-            </div>
-          </div>
-        `;
-      })
-      .join("");
+    if ($("coverTeacherChips")) {
+      $("coverTeacherChips").innerHTML =
+        teachers.length === 0
+          ? `<p class="muted-text" style="margin:0;">Lớp này chưa có giáo viên nào. Vui lòng thêm giáo viên trong trang Quản lý.</p>`
+          : teachers
+              .map((t) => {
+                const avatar = renderTeacherAvatarImg(t);
+                return `
+                  <div class="teacher-chip">
+                    <div class="teacher-chip-avatar">${avatar}</div>
+                    <div class="teacher-chip-info">
+                      <div class="teacher-chip-role">${escapeHtml(t.role)}</div>
+                      <div class="teacher-chip-name">${escapeHtml(t.name)}</div>
+                    </div>
+                  </div>
+                `;
+              })
+              .join("");
+    }
 
     updateGlobalProgressUI();
   }
 
   function updateGlobalProgressUI() {
     const { answered, total, percent } = getGlobalProgress();
-    $("globalProgressLabel").textContent = `${answered}/${total} tiêu chí`;
-    $("globalProgressPercent").textContent = `${percent}%`;
-    $("globalProgressFill").style.width = `${percent}%`;
+    if ($("globalProgressLabel")) $("globalProgressLabel").textContent = `${answered}/${total} tiêu chí`;
+    if ($("globalProgressPercent")) $("globalProgressPercent").textContent = `${percent}%`;
+    if ($("globalProgressFill")) $("globalProgressFill").style.width = `${percent}%`;
   }
 
   // Render Stepper
   function renderStepper(shouldScroll = false) {
     const stepper = $("teacherStepper");
-    const items = config.teachers.map((t, idx) => {
+    if (!stepper) return;
+    const teachers = getActiveTeachers();
+
+    const items = teachers.map((t, idx) => {
       const prog = getTeacherProgress(t);
       const isActive = state.currentStep === idx;
       const badgeText = prog.complete ? "✓" : `${prog.answered}/${prog.total}`;
@@ -207,7 +392,7 @@
       `;
     });
 
-    const feedbackIdx = config.teachers.length;
+    const feedbackIdx = teachers.length;
     const isFeedbackActive = state.currentStep === feedbackIdx;
     items.push(`
       <button type="button" class="step-pill ${isFeedbackActive ? "active" : ""}" data-step="${feedbackIdx}">
@@ -217,7 +402,6 @@
 
     stepper.innerHTML = items.join("");
 
-    // Only scroll the horizontal stepper container itself when changing steps
     if (shouldScroll) {
       const activePill = stepper.querySelector(".step-pill.active");
       const wrap = stepper.parentElement;
@@ -234,32 +418,36 @@
     updateGlobalProgressUI();
 
     const container = $("stepContent");
-    const totalTeachers = config.teachers.length;
+    if (!container) return;
+    const teachers = getActiveTeachers();
+    const totalTeachers = teachers.length;
 
     if (state.currentStep < totalTeachers) {
-      renderTeacherStep(container, config.teachers[state.currentStep]);
+      renderTeacherStep(container, teachers[state.currentStep]);
     } else {
       renderFeedbackStep(container);
     }
 
-    // Update bottom nav buttons
     const prevBtn = $("prevStepBtn");
     const nextBtn = $("nextStepBtn");
     const nextLabel = $("nextStepLabel");
 
-    prevBtn.disabled = state.currentStep === 0;
+    if (prevBtn) prevBtn.disabled = state.currentStep === 0;
 
-    if (state.currentStep < totalTeachers) {
-      nextBtn.style.display = "inline-flex";
-      nextLabel.textContent = "Tiếp tục";
-    } else {
-      nextBtn.style.display = "none";
+    if (nextBtn && nextLabel) {
+      if (state.currentStep < totalTeachers) {
+        nextBtn.style.display = "inline-flex";
+        nextLabel.textContent = "Tiếp tục";
+      } else {
+        nextBtn.style.display = "none";
+      }
     }
   }
 
   function renderTeacherStep(container, teacher) {
     const criteria = getCriteriaForTeacher(teacher);
-    const ans = state.answers[teacher.id] || {};
+    const classAns = getClassAnswersMap();
+    const ans = classAns[teacher.id] || {};
     const prog = getTeacherProgress(teacher);
 
     const avatarHtml = renderTeacherAvatarImg(teacher);
@@ -301,8 +489,8 @@
         return `
           <div class="criterion-card ${isAnswered ? "answered" : ""}" id="criterion-${escapeHtml(teacher.id)}-${cIdx}">
             <div class="criterion-header">
-              <div class="criterion-num">${cIdx + 1}</div>
               <p class="criterion-text">
+                <span class="criterion-label">Câu ${cIdx + 1}.</span>
                 ${escapeHtml(text)}
                 ${teacher.required ? '<span class="required-star" title="Bắt buộc">*</span>' : ""}
               </p>
@@ -313,28 +501,31 @@
       })
       .join("");
 
+    const teacherIndex = getActiveTeachers().findIndex((t) => t.id === teacher.id);
+
     container.innerHTML = `
       <div class="teacher-hero-card">
-        <div class="teacher-hero-left">
-          <div class="teacher-avatar-lg">${avatarHtml}</div>
-          <div>
-            <span class="teacher-role-tag">${escapeHtml(teacher.role)}</span>
-            <h2 class="teacher-hero-name">${escapeHtml(teacher.name)}</h2>
-            ${phoneHtml}
-          </div>
-        </div>
-        <div class="teacher-hero-status">
+        <div class="teacher-hero-info">
+          <span class="teacher-order-badge">${teacherIndex + 1}</span>
+          <h2 class="teacher-hero-name">
+            ${escapeHtml(teacher.role)}: <strong>${escapeHtml(teacher.name)}</strong>
+            <span class="teacher-hero-class">${escapeHtml(getActiveClassName())}</span>
+            ${teacher.required ? '<span class="required-star" title="Bắt buộc">*</span>' : ""}
+          </h2>
+          ${phoneHtml}
           <span class="status-counter ${prog.complete ? "done" : ""}">
             ${prog.complete ? "✓ Đã hoàn thành" : `Đã đánh giá ${prog.answered}/${prog.total}`}
           </span>
         </div>
+        <div class="teacher-avatar-lg">${avatarHtml}</div>
       </div>
       <div class="criteria-list">${criteriaHtml}</div>
     `;
   }
 
   function renderFeedbackStep(container) {
-    const checklistHtml = config.teachers
+    const teachers = getActiveTeachers();
+    const checklistHtml = teachers
       .map((t, idx) => {
         const prog = getTeacherProgress(t);
         return `
@@ -358,7 +549,7 @@
 
     container.innerHTML = `
       <div class="feedback-card">
-        <h2>Góp ý & Nộp phiếu</h2>
+        <h2>Góp ý & Nộp phiếu (${escapeHtml(getActiveClassName())})</h2>
         <p>${escapeHtml(config.feedbackQuestion.label)}</p>
         <textarea
           id="feedbackTextarea"
@@ -392,12 +583,14 @@
 
   // Handle Submission
   async function handleSubmitSurvey() {
-    // Validate required teachers
-    for (let tIdx = 0; tIdx < config.teachers.length; tIdx++) {
-      const t = config.teachers[tIdx];
+    const teachers = getActiveTeachers();
+    const classAns = getClassAnswersMap();
+
+    for (let tIdx = 0; tIdx < teachers.length; tIdx++) {
+      const t = teachers[tIdx];
       if (!t.required) continue;
       const criteria = getCriteriaForTeacher(t);
-      const ans = state.answers[t.id] || {};
+      const ans = classAns[t.id] || {};
       for (let cIdx = 0; cIdx < criteria.length; cIdx++) {
         if (typeof ans[cIdx] !== "number") {
           state.currentStep = tIdx;
@@ -414,10 +607,9 @@
       }
     }
 
-    // Build payload
-    const teacherResults = config.teachers.map((t) => {
+    const teacherResults = teachers.map((t) => {
       const criteria = getCriteriaForTeacher(t);
-      const ans = state.answers[t.id] || {};
+      const ans = classAns[t.id] || {};
       const scores = criteria.map((label, idx) => ({
         criterion: label,
         score: ans[idx]
@@ -439,7 +631,8 @@
     const payload = {
       submittedAt: new Date().toISOString(),
       school: config.school.name,
-      className: config.school.className,
+      gradeLevel: getActiveGradeName(),
+      className: getActiveClassName(),
       term: config.school.term,
       teachers: teacherResults,
       feedback: state.feedback.trim()
@@ -451,7 +644,6 @@
       submitBtn.textContent = "Đang gửi...";
     }
 
-    // Optional Webhook
     const webhookUrl = (config.submission && config.submission.webhookUrl) || DEFAULT_CONFIG.submission?.webhookUrl;
     if (webhookUrl) {
       try {
@@ -467,7 +659,6 @@
       }
     }
 
-    // Save locally for demo/inspection
     try {
       const existing = JSON.parse(localStorage.getItem(STORAGE_KEYS.RESPONSES) || "[]");
       existing.unshift(payload);
@@ -475,7 +666,7 @@
     } catch (_) {}
 
     state.lastSubmission = payload;
-    state.answers = {};
+    delete state.answers[state.selectedClassId];
     state.feedback = "";
     saveDraft();
 
@@ -510,8 +701,25 @@
     }
   }
 
+  // Parent Grade & Class Selector Listeners
+  $("parentGradeSelect")?.addEventListener("change", (e) => {
+    state.selectedGradeId = e.target.value;
+    const grade = getActiveGrade();
+    state.selectedClassId = grade?.classes?.[0]?.id || "";
+    state.currentStep = 0;
+    saveSelectedClass();
+    renderHeaderAndCover();
+  });
+
+  $("parentClassSelect")?.addEventListener("change", (e) => {
+    state.selectedClassId = e.target.value;
+    state.currentStep = 0;
+    saveSelectedClass();
+    renderHeaderAndCover();
+  });
+
   // Event Delegation for Survey
-  $("teacherStepper").addEventListener("click", (e) => {
+  $("teacherStepper")?.addEventListener("click", (e) => {
     const pill = e.target.closest("[data-step]");
     if (!pill) return;
     state.currentStep = Number(pill.dataset.step);
@@ -519,18 +727,46 @@
     window.scrollTo({ top: 0, behavior: "smooth" });
   });
 
-  $("stepContent").addEventListener("click", (e) => {
+  function openPhotoLightbox(src, alt) {
+    const old = document.querySelector(".photo-lightbox");
+    if (old) old.remove();
+    const box = document.createElement("div");
+    box.className = "photo-lightbox";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-label", alt || "Ảnh giáo viên");
+    box.innerHTML = `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt || "")}" /><button type="button" class="photo-lightbox-close" aria-label="Đóng">✕</button>`;
+    const close = () => {
+      box.remove();
+      document.removeEventListener("keydown", onKey);
+    };
+    const onKey = (ev) => {
+      if (ev.key === "Escape") close();
+    };
+    box.addEventListener("click", close);
+    document.addEventListener("keydown", onKey);
+    document.body.appendChild(box);
+  }
+
+  $("stepContent")?.addEventListener("click", (e) => {
+    const avatarImg = e.target.closest(".teacher-avatar-lg img");
+    if (avatarImg) {
+      if (!avatarImg.getAttribute("src").includes("teacher-placeholder")) {
+        openPhotoLightbox(avatarImg.getAttribute("src"), avatarImg.getAttribute("alt"));
+      }
+      return;
+    }
+
     const ratingBtn = e.target.closest(".rating-btn");
     if (ratingBtn) {
       const teacherId = ratingBtn.dataset.teacherId;
       const cIdx = Number(ratingBtn.dataset.criterion);
       const val = Number(ratingBtn.dataset.value);
 
-      if (!state.answers[teacherId]) state.answers[teacherId] = {};
-      state.answers[teacherId][cIdx] = val;
+      const classAns = getClassAnswersMap();
+      if (!classAns[teacherId]) classAns[teacherId] = {};
+      classAns[teacherId][cIdx] = val;
       saveDraft();
 
-      // Update UI in place without losing scroll
       const card = $(`criterion-${teacherId}-${cIdx}`);
       if (card) {
         card.classList.add("answered");
@@ -542,8 +778,7 @@
         });
       }
 
-      // Update counters & stepper
-      const teacher = config.teachers.find((t) => t.id === teacherId);
+      const teacher = getActiveTeachers().find((t) => t.id === teacherId);
       if (teacher) {
         const prog = getTeacherProgress(teacher);
         const counterEl = document.querySelector(".status-counter");
@@ -567,9 +802,10 @@
     }
   });
 
-  $("startSurveyBtn").addEventListener("click", () => {
-    if (config.teachers.length === 0) {
-      showToast("Chưa có giáo viên nào trong danh sách. Vui lòng thêm giáo viên.");
+  $("startSurveyBtn")?.addEventListener("click", () => {
+    const teachers = getActiveTeachers();
+    if (teachers.length === 0) {
+      showToast("Lớp này chưa có giáo viên nào. Vui lòng thêm giáo viên trong trang Quản lý.");
       return;
     }
     state.currentStep = 0;
@@ -577,7 +813,7 @@
     switchView("survey");
   });
 
-  $("prevStepBtn").addEventListener("click", () => {
+  $("prevStepBtn")?.addEventListener("click", () => {
     if (state.currentStep > 0) {
       state.currentStep--;
       renderStep();
@@ -585,20 +821,21 @@
     }
   });
 
-  $("nextStepBtn").addEventListener("click", () => {
-    if (state.currentStep < config.teachers.length) {
+  $("nextStepBtn")?.addEventListener("click", () => {
+    const teachers = getActiveTeachers();
+    if (state.currentStep < teachers.length) {
       state.currentStep++;
       renderStep();
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
   });
 
-  $("restartSurveyBtn").addEventListener("click", () => {
+  $("restartSurveyBtn")?.addEventListener("click", () => {
     state.currentStep = 0;
     switchView("cover");
   });
 
-  $("downloadReceiptBtn").addEventListener("click", () => {
+  $("downloadReceiptBtn")?.addEventListener("click", () => {
     if (!state.lastSubmission) return;
     downloadTextFile(
       `khao-sat-gv-${new Date().toISOString().slice(0, 10)}.json`,
@@ -619,39 +856,100 @@
     URL.revokeObjectURL(url);
   }
 
-  // ---------------- ADMIN / TEACHER EDITOR MODAL ----------------
-  function openAdminModal() {
-    state.draftTeachers = structuredClone(config.teachers);
-    $("cfgSchoolName").value = config.school.name || "";
-    $("cfgTitle").value = config.school.title || "";
-    $("cfgClassName").value = config.school.className || "";
-    $("cfgTerm").value = config.school.term || "";
-    $("cfgWebhookUrl").value = (config.submission && config.submission.webhookUrl) || "";
+  // ---------------- ADMIN / CLASS & TEACHER EDITOR MODAL ----------------
+  function getDraftGrade() {
+    return state.draftGradeLevels.find((g) => g.id === state.adminGradeId) || state.draftGradeLevels[0] || null;
+  }
 
+  function getDraftClass() {
+    const g = getDraftGrade();
+    if (!g || !Array.isArray(g.classes) || g.classes.length === 0) return null;
+    return g.classes.find((c) => c.id === state.adminClassId) || g.classes[0];
+  }
+
+  function renderAdminClassSelectors() {
+    const gradeSel = $("adminGradeSelect");
+    const classSel = $("adminClassSelect");
+    const nameInput = $("adminClassNameInput");
+    const delBtn = $("deleteClassBtn");
+    const toolbarTitle = $("adminTeacherToolbarTitle");
+    if (!gradeSel || !classSel) return;
+
+    gradeSel.innerHTML = state.draftGradeLevels
+      .map((g) => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)} (${g.classes.length} lớp)</option>`)
+      .join("");
+
+    const activeGrade = getDraftGrade();
+    if (activeGrade) {
+      state.adminGradeId = activeGrade.id;
+      gradeSel.value = activeGrade.id;
+    }
+
+    const classes = (activeGrade && activeGrade.classes) || [];
+    classSel.innerHTML = classes
+      .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} (${c.teachers.length} GV)</option>`)
+      .join("");
+
+    const activeClass = getDraftClass();
+    if (activeClass) {
+      state.adminClassId = activeClass.id;
+      classSel.value = activeClass.id;
+      if (nameInput) nameInput.value = activeClass.name || "";
+      if (toolbarTitle) toolbarTitle.textContent = `Danh sách giáo viên của ${activeClass.name}`;
+    } else {
+      if (nameInput) nameInput.value = "";
+      if (toolbarTitle) toolbarTitle.textContent = "Chưa có lớp nào";
+    }
+
+    if (delBtn) delBtn.disabled = classes.length <= 1;
+    renderAdminCriteria();
+  }
+
+  function openAdminModal() {
+    state.draftGradeLevels = structuredClone(config.gradeLevels || []);
+    state.adminGradeId = state.selectedGradeId || state.draftGradeLevels[0]?.id || "";
+    state.adminClassId = state.selectedClassId || getDraftGrade()?.classes?.[0]?.id || "";
+
+    if ($("cfgSchoolName")) $("cfgSchoolName").value = config.school.name || "";
+    if ($("cfgTitle")) $("cfgTitle").value = config.school.title || "";
+    if ($("cfgClassName")) $("cfgClassName").value = getActiveClassName() || config.school.className || "";
+    if ($("cfgTerm")) $("cfgTerm").value = config.school.term || "";
+    if ($("cfgWebhookUrl")) $("cfgWebhookUrl").value = (config.submission && config.submission.webhookUrl) || "";
+
+    renderAdminClassSelectors();
     renderAdminTeacherList();
     renderLocalResponses();
-    $("adminModal").hidden = false;
+    if ($("adminModal")) $("adminModal").hidden = false;
   }
 
   function closeAdminModal() {
-    $("adminModal").hidden = true;
+    if ($("adminModal")) $("adminModal").hidden = true;
   }
 
   function renderAdminTeacherList() {
     const list = $("adminTeacherList");
-    if (state.draftTeachers.length === 0) {
-      list.innerHTML = `<p class="muted-text">Chưa có giáo viên nào. Bấm "+ Thêm giáo viên" để tạo mới.</p>`;
+    if (!list) return;
+    const activeClass = getDraftClass();
+    const teachers = activeClass ? activeClass.teachers : [];
+
+    if (teachers.length === 0) {
+      list.innerHTML = `<p class="muted-text">Lớp này chưa có giáo viên nào. Bấm "+ Thêm giáo viên" để tạo mới.</p>`;
       return;
     }
 
-    list.innerHTML = state.draftTeachers
-      .map(
-        (t, idx) => `
+    list.innerHTML = teachers
+      .map((t, idx) => {
+        const ctype = normalizeCriteriaType(t.criteriaType || t.role);
+        const roleSelect = ROLE_OPTIONS.map(
+          (o) =>
+            `<option value="${o.value}" ${ctype === o.value ? "selected" : ""}>${escapeHtml(o.label)}</option>`
+        ).join("");
+        return `
       <div class="admin-teacher-row" data-idx="${idx}">
         <div class="admin-teacher-fields">
           <div class="field">
-            <label>Chức danh / Bộ môn</label>
-            <input type="text" data-field="role" value="${escapeHtml(t.role)}" placeholder="VD: GV Chủ nhiệm" />
+            <label>Chức danh giáo viên</label>
+            <select data-field="criteriaType" data-role-select="1">${roleSelect}</select>
           </div>
           <div class="field">
             <label>Họ và tên giáo viên</label>
@@ -659,14 +957,7 @@
           </div>
           <div class="field">
             <label>Số điện thoại</label>
-            <input type="text" data-field="phone" value="${escapeHtml(t.phone)}" placeholder="VD: 0901.234.567" />
-          </div>
-          <div class="field">
-            <label>Bộ tiêu chí</label>
-            <select data-field="criteriaType">
-              <option value="homeroom" ${t.criteriaType === "homeroom" ? "selected" : ""}>GV Chủ nhiệm (có ăn/ngủ/đưa đón)</option>
-              <option value="subject" ${t.criteriaType === "subject" ? "selected" : ""}>GV Bộ môn (Tiếng Anh, Mỹ thuật...)</option>
-            </select>
+            <input type="text" data-field="phone" value="${escapeHtml(t.phone || "")}" placeholder="VD: 0901.234.567" />
           </div>
           <div class="field field-full">
             <label>Hình ảnh giáo viên (tải ảnh từ máy, đường dẫn images/ hoặc URL)</label>
@@ -682,16 +973,197 @@
         </div>
         <div class="admin-teacher-controls">
           <button type="button" class="mini-btn" data-action="up" title="Đưa lên" ${idx === 0 ? "disabled" : ""}>↑</button>
-          <button type="button" class="mini-btn" data-action="down" title="Đưa xuống" ${idx === state.draftTeachers.length - 1 ? "disabled" : ""}>↓</button>
+          <button type="button" class="mini-btn" data-action="down" title="Đưa xuống" ${idx === teachers.length - 1 ? "disabled" : ""}>↓</button>
           <button type="button" class="mini-btn danger" data-action="delete" title="Xóa">✕</button>
         </div>
       </div>
-    `
-      )
+    `;
+      })
       .join("");
   }
 
-  function compressImageToDataUrl(file, maxSize = 240, quality = 0.82) {
+
+  // ---------------- ADMIN: BỘ CÂU HỎI THEO LỚP ----------------
+  function getDraftClassCriteria(cls) {
+    if (!cls) return { homeroom: [], subject: [], baomau: [] };
+    if (!cls.criteria || typeof cls.criteria !== "object") cls.criteria = {};
+    if (!Array.isArray(cls.criteria.homeroom)) cls.criteria.homeroom = [...(config.criteriaSets?.homeroom || [])];
+    if (!Array.isArray(cls.criteria.subject)) cls.criteria.subject = [...(config.criteriaSets?.subject || [])];
+    // Bảo mẫu: ưu tiên bộ riêng, chưa có thì copy từ subject (theo yêu cầu hiện tại)
+    if (!Array.isArray(cls.criteria.baomau) || cls.criteria.baomau.length === 0) {
+      cls.criteria.baomau = [...(config.criteriaSets?.baomau || cls.criteria.subject || config.criteriaSets?.subject || [])];
+    }
+    return cls.criteria;
+  }
+
+  function renderAdminCriteria() {
+    const classSel = $("adminCriteriaClassSelect");
+    const copySel = $("adminCriteriaCopySelect");
+    const hrBox = $("adminCriteriaHomeroom");
+    const sjBox = $("adminCriteriaSubject");
+    const bmBox = $("adminCriteriaBaomau");
+    if (!classSel || !hrBox || !sjBox) return;
+
+    const options = [];
+    state.draftGradeLevels.forEach((g) =>
+      (g.classes || []).forEach((c) => options.push({ id: c.id, label: `${g.name} • ${c.name}` }))
+    );
+    const activeClass = getDraftClass();
+
+    classSel.innerHTML = options
+      .map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.label)}</option>`)
+      .join("");
+    if (activeClass) classSel.value = activeClass.id;
+
+    if (copySel) {
+      copySel.innerHTML = options
+        .filter((o) => !activeClass || o.id !== activeClass.id)
+        .map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.label)}</option>`)
+        .join("");
+    }
+
+    const crit = getDraftClassCriteria(activeClass);
+    hrBox.value = crit.homeroom.join("\n");
+    sjBox.value = crit.subject.join("\n");
+    if (bmBox) bmBox.value = (crit.baomau || []).join("\n");
+    updateAdminCriteriaCounts();
+  }
+
+  function updateAdminCriteriaCounts() {
+    const cls = getDraftClass();
+    const crit = getDraftClassCriteria(cls);
+    if ($("adminCriteriaHomeroomCount")) $("adminCriteriaHomeroomCount").textContent = cleanCriteriaList(crit.homeroom).length;
+    if ($("adminCriteriaSubjectCount")) $("adminCriteriaSubjectCount").textContent = cleanCriteriaList(crit.subject).length;
+    if ($("adminCriteriaBaomauCount")) $("adminCriteriaBaomauCount").textContent = cleanCriteriaList(crit.baomau || []).length;
+  }
+
+  $("adminCriteriaClassSelect")?.addEventListener("change", (e) => {
+    const classId = e.target.value;
+    const grade = state.draftGradeLevels.find((g) => (g.classes || []).some((c) => c.id === classId));
+    if (!grade) return;
+    state.adminGradeId = grade.id;
+    state.adminClassId = classId;
+    renderAdminClassSelectors();
+    renderAdminTeacherList();
+  });
+
+  $("adminCriteriaHomeroom")?.addEventListener("input", (e) => {
+    const cls = getDraftClass();
+    if (!cls) return;
+    getDraftClassCriteria(cls).homeroom = e.target.value.split("\n");
+    updateAdminCriteriaCounts();
+  });
+
+  $("adminCriteriaSubject")?.addEventListener("input", (e) => {
+    const cls = getDraftClass();
+    if (!cls) return;
+    getDraftClassCriteria(cls).subject = e.target.value.split("\n");
+    updateAdminCriteriaCounts();
+  });
+
+  $("adminCriteriaBaomau")?.addEventListener("input", (e) => {
+    const cls = getDraftClass();
+    if (!cls) return;
+    getDraftClassCriteria(cls).baomau = e.target.value.split("\n");
+    updateAdminCriteriaCounts();
+  });
+
+  $("copyCriteriaBtn")?.addEventListener("click", () => {
+    const fromId = $("adminCriteriaCopySelect")?.value;
+    const target = getDraftClass();
+    if (!fromId || !target) return;
+    let source = null;
+    state.draftGradeLevels.forEach((g) =>
+      (g.classes || []).forEach((c) => {
+        if (c.id === fromId) source = c;
+      })
+    );
+    if (!source) return;
+    const srcCrit = getDraftClassCriteria(source);
+    target.criteria = {
+      homeroom: cleanCriteriaList(srcCrit.homeroom),
+      subject: cleanCriteriaList(srcCrit.subject),
+      baomau: cleanCriteriaList(srcCrit.baomau || srcCrit.subject)
+    };
+    renderAdminCriteria();
+    showToast(`Đã sao chép bộ câu hỏi từ "${source.name}" sang "${target.name}".`);
+  });
+
+  $("adminGradeSelect")?.addEventListener("change", (e) => {
+    state.adminGradeId = e.target.value;
+    const g = getDraftGrade();
+    state.adminClassId = g?.classes?.[0]?.id || "";
+    renderAdminClassSelectors();
+    renderAdminTeacherList();
+  });
+
+  $("adminClassSelect")?.addEventListener("change", (e) => {
+    state.adminClassId = e.target.value;
+    renderAdminClassSelectors();
+    renderAdminTeacherList();
+  });
+
+  $("adminClassNameInput")?.addEventListener("input", (e) => {
+    const activeClass = getDraftClass();
+    if (!activeClass) return;
+    activeClass.name = e.target.value;
+    const opt = $("adminClassSelect")?.querySelector(`option[value="${CSS.escape(activeClass.id)}"]`);
+    if (opt) opt.textContent = `${activeClass.name || "(Chưa đặt tên)"} (${activeClass.teachers.length} GV)`;
+    if ($("adminTeacherToolbarTitle")) {
+      $("adminTeacherToolbarTitle").textContent = `Danh sách giáo viên của ${activeClass.name || "lớp"}`;
+    }
+  });
+
+  $("addClassBtn")?.addEventListener("click", () => {
+    const g = getDraftGrade();
+    if (!g) return;
+    const newNum = g.classes.length + 1;
+    const newId = `${g.id}-lop-${Date.now()}`;
+    const newName = `LỚP MỚI ${newNum}`;
+    g.classes.push({
+      id: newId,
+      name: newName,
+      criteria: {
+        homeroom: [...(config.criteriaSets?.homeroom || [])],
+        subject: [...(config.criteriaSets?.subject || [])],
+        baomau: [...(config.criteriaSets?.baomau || config.criteriaSets?.subject || [])]
+      },
+      teachers: [
+        {
+          id: `gv-${Date.now()}`,
+          role: "Giáo viên chủ nhiệm",
+          name: "Giáo viên Chủ nhiệm",
+          phone: "",
+          avatarUrl: "",
+          criteriaType: "homeroom",
+          required: true
+        }
+      ]
+    });
+    state.adminClassId = newId;
+    renderAdminClassSelectors();
+    renderAdminTeacherList();
+    $("adminClassNameInput")?.focus();
+    $("adminClassNameInput")?.select();
+    showToast(`Đã thêm "${newName}" vào khối ${g.name}!`);
+  });
+
+  $("deleteClassBtn")?.addEventListener("click", () => {
+    const g = getDraftGrade();
+    if (!g || g.classes.length <= 1) {
+      showToast("Mỗi khối cần giữ lại ít nhất 1 lớp.");
+      return;
+    }
+    const idx = g.classes.findIndex((c) => c.id === state.adminClassId);
+    if (idx === -1) return;
+    const removed = g.classes.splice(idx, 1)[0];
+    state.adminClassId = g.classes[Math.max(0, idx - 1)].id;
+    renderAdminClassSelectors();
+    renderAdminTeacherList();
+    showToast(`Đã xóa "${removed.name}". Bấm "Lưu thay đổi" để áp dụng.`);
+  });
+
+  function compressImageToDataUrl(file, maxSize = 640, quality = 0.86) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onerror = reject;
@@ -715,72 +1187,99 @@
     });
   }
 
-  $("adminTeacherList").addEventListener("change", async (e) => {
+  $("adminTeacherList")?.addEventListener("change", async (e) => {
     if (!e.target.classList.contains("avatar-file-input")) return;
     const file = e.target.files && e.target.files[0];
     if (!file) return;
     const row = e.target.closest(".admin-teacher-row");
-    if (!row) return;
+    const activeClass = getDraftClass();
+    if (!row || !activeClass) return;
     const idx = Number(row.dataset.idx);
     try {
       const dataUrl = await compressImageToDataUrl(file);
-      state.draftTeachers[idx].avatarUrl = dataUrl;
+      activeClass.teachers[idx].avatarUrl = dataUrl;
       const textInput = row.querySelector('input[data-field="avatarUrl"]');
       if (textInput) textInput.value = dataUrl;
       const thumb = row.querySelector(".avatar-preview-thumb");
-      if (thumb) thumb.innerHTML = renderTeacherAvatarImg(state.draftTeachers[idx]);
-      showToast(`Đã tải ảnh cho ${state.draftTeachers[idx].name}! Bấm "Lưu thay đổi" để áp dụng.`);
+      if (thumb) thumb.innerHTML = renderTeacherAvatarImg(activeClass.teachers[idx]);
+      showToast(`Đã tải ảnh cho ${activeClass.teachers[idx].name}! Bấm "Lưu thay đổi" để áp dụng.`);
     } catch (err) {
       console.error(err);
       showToast("Không thể đọc file ảnh này.");
     }
   });
 
-  $("adminTeacherList").addEventListener("input", (e) => {
+  $("adminTeacherList")?.addEventListener("input", (e) => {
     const row = e.target.closest(".admin-teacher-row");
-    if (!row) return;
+    const activeClass = getDraftClass();
+    if (!row || !activeClass) return;
     const idx = Number(row.dataset.idx);
     const field = e.target.dataset.field;
-    if (field && state.draftTeachers[idx]) {
-      state.draftTeachers[idx][field] = e.target.value;
+    if (field && activeClass.teachers[idx]) {
+      if (field === "criteriaType") {
+        const type = normalizeCriteriaType(e.target.value);
+        activeClass.teachers[idx].criteriaType = type;
+        activeClass.teachers[idx].role = roleLabelFromType(type);
+      } else {
+        activeClass.teachers[idx][field] = e.target.value;
+      }
     }
   });
 
-  $("adminTeacherList").addEventListener("click", (e) => {
+  $("adminTeacherList")?.addEventListener("change", (e) => {
+    // select (chức danh) cũng phát change
+    if (e.target && e.target.dataset && e.target.dataset.field === "criteriaType") {
+      const row = e.target.closest(".admin-teacher-row");
+      const activeClass = getDraftClass();
+      if (!row || !activeClass) return;
+      const idx = Number(row.dataset.idx);
+      if (!activeClass.teachers[idx]) return;
+      const type = normalizeCriteriaType(e.target.value);
+      activeClass.teachers[idx].criteriaType = type;
+      activeClass.teachers[idx].role = roleLabelFromType(type);
+    }
+  });
+
+  $("adminTeacherList")?.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-action]");
-    if (!btn) return;
+    const activeClass = getDraftClass();
+    if (!btn || !activeClass) return;
     const row = btn.closest(".admin-teacher-row");
     const idx = Number(row.dataset.idx);
     const action = btn.dataset.action;
 
     if (action === "up" && idx > 0) {
-      [state.draftTeachers[idx - 1], state.draftTeachers[idx]] = [
-        state.draftTeachers[idx],
-        state.draftTeachers[idx - 1]
+      [activeClass.teachers[idx - 1], activeClass.teachers[idx]] = [
+        activeClass.teachers[idx],
+        activeClass.teachers[idx - 1]
       ];
       renderAdminTeacherList();
-    } else if (action === "down" && idx < state.draftTeachers.length - 1) {
-      [state.draftTeachers[idx + 1], state.draftTeachers[idx]] = [
-        state.draftTeachers[idx],
-        state.draftTeachers[idx + 1]
+    } else if (action === "down" && idx < activeClass.teachers.length - 1) {
+      [activeClass.teachers[idx + 1], activeClass.teachers[idx]] = [
+        activeClass.teachers[idx],
+        activeClass.teachers[idx + 1]
       ];
       renderAdminTeacherList();
     } else if (action === "delete") {
-      state.draftTeachers.splice(idx, 1);
+      activeClass.teachers.splice(idx, 1);
+      renderAdminClassSelectors();
       renderAdminTeacherList();
     }
   });
 
-  $("addTeacherBtn").addEventListener("click", () => {
-    state.draftTeachers.push({
+  $("addTeacherBtn")?.addEventListener("click", () => {
+    const activeClass = getDraftClass();
+    if (!activeClass) return;
+    activeClass.teachers.push({
       id: "gv-" + Date.now(),
-      role: "GV Bộ môn",
+      role: "Giáo viên bộ môn",
       name: "Giáo viên mới",
       phone: "",
       avatarUrl: "",
       criteriaType: "subject",
       required: true
     });
+    renderAdminClassSelectors();
     renderAdminTeacherList();
     const list = $("adminTeacherList");
     list.lastElementChild?.scrollIntoView({ behavior: "smooth" });
@@ -792,8 +1291,9 @@
       responses = JSON.parse(localStorage.getItem(STORAGE_KEYS.RESPONSES) || "[]");
     } catch (_) {}
 
-    $("localRespCount").textContent = responses.length;
+    if ($("localRespCount")) $("localRespCount").textContent = responses.length;
     const container = $("localResponsesList");
+    if (!container) return;
     if (responses.length === 0) {
       container.innerHTML = `<p class="muted-text">Chưa có lượt gửi nào trên trình duyệt này.</p>`;
       return;
@@ -809,7 +1309,7 @@
         return `
           <div class="response-card">
             <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
-              <strong>Phiếu #${responses.length - i} • ${escapeHtml(dt)}</strong>
+              <strong>Phiếu #${responses.length - i} • ${escapeHtml(r.className || "")} • ${escapeHtml(dt)}</strong>
               <span style="color:var(--c-emerald);font-weight:700">TB: ${avgAll}/10đ</span>
             </div>
             <div style="color:var(--ink-secondary)">
@@ -822,48 +1322,105 @@
       .join("");
   }
 
+  function cleanCriteriaList(list) {
+    return (Array.isArray(list) ? list : []).map((q) => String(q || "").trim()).filter(Boolean);
+  }
+
   function buildUpdatedConfigFromModal() {
     const updated = structuredClone(config);
-    updated.school.name = $("cfgSchoolName").value.trim() || DEFAULT_CONFIG.school.name;
-    updated.school.title = $("cfgTitle").value.trim() || DEFAULT_CONFIG.school.title;
-    updated.school.className = $("cfgClassName").value.trim() || DEFAULT_CONFIG.school.className;
-    updated.school.term = $("cfgTerm").value.trim() || DEFAULT_CONFIG.school.term;
+    updated.school.name = $("cfgSchoolName")?.value.trim() || DEFAULT_CONFIG.school.name;
+    updated.school.title = $("cfgTitle")?.value.trim() || DEFAULT_CONFIG.school.title;
+    updated.school.term = $("cfgTerm")?.value.trim() || DEFAULT_CONFIG.school.term;
     updated.submission = updated.submission || {};
-    updated.submission.webhookUrl = $("cfgWebhookUrl").value.trim();
-    updated.teachers = state.draftTeachers.filter((t) => t.name.trim() !== "");
+    updated.submission.webhookUrl = $("cfgWebhookUrl")?.value.trim() || "";
+
+    const cleanedGrades = structuredClone(state.draftGradeLevels).map((g) => ({
+      ...g,
+      classes: (g.classes || []).map((c) => ({
+        ...c,
+        name: (c.name || "").trim() || "Lớp chưa đặt tên",
+        criteria: {
+          homeroom: cleanCriteriaList(c.criteria?.homeroom),
+          subject: cleanCriteriaList(c.criteria?.subject),
+          baomau: cleanCriteriaList(c.criteria?.baomau || c.criteria?.subject)
+        },
+        teachers: (c.teachers || [])
+          .filter((t) => (t.name || "").trim() !== "")
+          .map((t) => {
+            const type = normalizeCriteriaType(t.criteriaType || t.role);
+            return {
+              ...t,
+              criteriaType: type,
+              role: roleLabelFromType(type)
+            };
+          })
+      }))
+    }));
+
+    updated.gradeLevels = cleanedGrades;
+    const defaultCls = cleanedGrades[0]?.classes?.[0];
+    if (defaultCls) {
+      updated.school.className = defaultCls.name;
+      updated.teachers = structuredClone(defaultCls.teachers);
+    }
     return updated;
   }
 
-  $("saveAdminBtn").addEventListener("click", () => {
-    const updated = buildUpdatedConfigFromModal();
-    if (updated.teachers.length === 0) {
-      showToast("Cần ít nhất 1 giáo viên trong danh sách!");
-      return;
-    }
-    config = updated;
-    localStorage.setItem(STORAGE_KEYS.CONFIG, JSON.stringify(config));
+  function applyConfigToPages(nextConfig, options = {}) {
+    const { notifyMessage = "" } = options;
+    config = ensureGradeLevels(nextConfig);
 
-    if (state.currentStep > config.teachers.length) {
-      state.currentStep = 0;
+    try {
+      localStorage.setItem(STORAGE_KEYS.CONFIG, JSON.stringify(config));
+    } catch (err) {
+      console.warn("Không thể lưu cấu hình vào localStorage:", err);
+    }
+
+    const teachers = getActiveTeachers();
+    if (state.currentStep > teachers.length) {
+      state.currentStep = Math.max(0, teachers.length);
     }
 
     renderHeaderAndCover();
-    if (state.currentView === "survey") renderStep();
+    if (state.currentView === "survey") {
+      renderStep();
+    } else if (state.currentView === "stats") {
+      renderStatsFilterOptions();
+      renderStatsDashboard(latestStatsRows);
+    }
+
+    if (notifyMessage) showToast(notifyMessage);
+  }
+
+  $("saveAdminBtn")?.addEventListener("click", () => {
+    const updated = buildUpdatedConfigFromModal();
+    const activeGrade = updated.gradeLevels.find((g) => g.id === state.adminGradeId) || updated.gradeLevels[0];
+    const activeClass = activeGrade?.classes?.find((c) => c.id === state.adminClassId) || activeGrade?.classes?.[0];
+    if (activeGrade && activeClass) {
+      state.selectedGradeId = activeGrade.id;
+      state.selectedClassId = activeClass.id;
+      saveSelectedClass();
+    }
+
+    applyConfigToPages(updated, {
+      notifyMessage: `Đã lưu cấu hình các Khối, Lớp & Giáo viên!`
+    });
     closeAdminModal();
-    showToast("Đã lưu thông tin phiếu & danh sách giáo viên!");
   });
 
-  $("exportConfigJsBtn").addEventListener("click", () => {
+  $("exportConfigJsBtn")?.addEventListener("click", () => {
     const updated = buildUpdatedConfigFromModal();
     const content = `window.SURVEY_CONFIG = ${JSON.stringify(updated, null, 2)};\n`;
     downloadTextFile("config.js", content, "application/javascript");
     showToast("Đã tải xuống file config.js mới!");
   });
 
-  $("resetDefaultConfigBtn").addEventListener("click", () => {
+  $("resetDefaultConfigBtn")?.addEventListener("click", () => {
     localStorage.removeItem(STORAGE_KEYS.CONFIG);
-    config = structuredClone(DEFAULT_CONFIG);
-    state.draftTeachers = structuredClone(config.teachers);
+    config = ensureGradeLevels(structuredClone(DEFAULT_CONFIG));
+    state.selectedGradeId = config.defaultGradeLevelId;
+    state.selectedClassId = config.defaultClassId;
+    saveSelectedClass();
     renderHeaderAndCover();
     if (state.currentView === "survey") {
       state.currentStep = 0;
@@ -873,29 +1430,95 @@
     showToast("Đã khôi phục cấu hình mặc định!");
   });
 
-  $("exportResponsesBtn").addEventListener("click", () => {
+  $("exportResponsesBtn")?.addEventListener("click", () => {
     const raw = localStorage.getItem(STORAGE_KEYS.RESPONSES) || "[]";
     downloadTextFile("phan-hoi-phu-huynh.json", raw, "application/json");
   });
 
-  $("clearResponsesBtn").addEventListener("click", () => {
+  $("clearResponsesBtn")?.addEventListener("click", () => {
     localStorage.removeItem(STORAGE_KEYS.RESPONSES);
     renderLocalResponses();
     showToast("Đã xóa các phản hồi cục bộ.");
   });
 
-  // Modal Tabs & Close
+  // Modal Tabs
   document.querySelectorAll(".modal-tab").forEach((tab) => {
     tab.addEventListener("click", () => {
       document.querySelectorAll(".modal-tab").forEach((t) => t.classList.remove("active"));
       document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
       tab.classList.add("active");
-      $(`tab-${tab.dataset.tab}`).classList.add("active");
+      $(`tab-${tab.dataset.tab}`)?.classList.add("active");
     });
+  });
+
+  // Cross-tab sync when admin.html updates config
+  window.addEventListener("storage", (event) => {
+    if (event.key !== STORAGE_KEYS.CONFIG || !event.newValue) return;
+    try {
+      const parsed = ensureGradeLevels(JSON.parse(event.newValue));
+      config = parsed;
+      renderHeaderAndCover();
+      if (state.currentView === "survey") renderStep();
+      showToast("Đã đồng bộ danh sách Khối, Lớp & Giáo viên mới.");
+    } catch (err) {
+      console.warn("Lỗi đồng bộ cấu hình từ storage:", err);
+    }
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      const latest = ensureGradeLevels(loadConfig());
+      if (JSON.stringify(latest) !== JSON.stringify(config)) {
+        config = latest;
+        renderHeaderAndCover();
+        if (state.currentView === "survey") renderStep();
+      }
+    }
   });
 
   // ---------------- STATISTICS DASHBOARD ----------------
   let latestStatsRows = [];
+
+  function renderStatsFilterOptions() {
+    const gradeSel = $("statsGradeFilter");
+    const classSel = $("statsClassFilter");
+    if (!gradeSel || !classSel) return;
+
+    const grades = config.gradeLevels || [];
+    gradeSel.innerHTML =
+      `<option value="all">Tất cả các Khối</option>` +
+      grades.map((g) => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`).join("");
+    gradeSel.value = state.statsGradeFilter;
+
+    let classes = [];
+    if (state.statsGradeFilter === "all") {
+      grades.forEach((g) => (g.classes || []).forEach((c) => classes.push({ ...c, gradeName: g.name })));
+    } else {
+      const g = grades.find((item) => item.id === state.statsGradeFilter);
+      if (g) (g.classes || []).forEach((c) => classes.push({ ...c, gradeName: g.name }));
+    }
+
+    classSel.innerHTML =
+      `<option value="all">Tất cả các Lớp</option>` +
+      classes.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} (${escapeHtml(c.gradeName)})</option>`).join("");
+
+    if (!classes.some((c) => c.id === state.statsClassFilter)) {
+      state.statsClassFilter = "all";
+    }
+    classSel.value = state.statsClassFilter;
+  }
+
+  $("statsGradeFilter")?.addEventListener("change", (e) => {
+    state.statsGradeFilter = e.target.value;
+    state.statsClassFilter = "all";
+    renderStatsFilterOptions();
+    renderStatsDashboard(latestStatsRows);
+  });
+
+  $("statsClassFilter")?.addEventListener("change", (e) => {
+    state.statsClassFilter = e.target.value;
+    renderStatsDashboard(latestStatsRows);
+  });
 
   function normalizeLocalResponses() {
     let local = [];
@@ -909,6 +1532,7 @@
       });
       return {
         submittedAt: r.submittedAt ? new Date(r.submittedAt).toLocaleString("vi-VN") : "",
+        gradeLevel: r.gradeLevel || "",
         className: r.className || config.school.className,
         term: r.term || config.school.term,
         scores,
@@ -918,7 +1542,7 @@
   }
 
   async function loadAndRenderStats() {
-    $("statsSourceBadge").textContent = "Đang tải dữ liệu...";
+    if ($("statsSourceBadge")) $("statsSourceBadge").textContent = "Đang tải dữ liệu...";
     const webhookUrl = (config.submission && config.submission.webhookUrl) || DEFAULT_CONFIG.submission?.webhookUrl;
 
     let rows = [];
@@ -942,26 +1566,76 @@
       rows = normalizeLocalResponses();
     }
 
+    const criteriaResult = await loadCriteriaStats(webhookUrl);
+    latestCriteriaItems = criteriaResult.items;
+    criteriaNote = criteriaResult.note;
+    criteriaFromSheet = !!criteriaResult.fromSheet;
+
     latestStatsRows = rows;
-    $("statsSourceBadge").textContent = sourceLabel;
+    if ($("statsSourceBadge")) $("statsSourceBadge").textContent = sourceLabel;
+    renderStatsFilterOptions();
     renderStatsDashboard(rows);
   }
 
-  function renderStatsDashboard(rows) {
-    const totalSubmissions = rows.length;
-    const teacherStats = config.teachers.map((t) => {
-      let sum = 0;
-      let count = 0;
-      rows.forEach((r) => {
-        const val = r.scores ? r.scores[t.name] : undefined;
-        if (typeof val === "number" && !Number.isNaN(val)) {
-          sum += val;
-          count++;
+  function getFilteredStatsContext(rows) {
+    const grades = config.gradeLevels || [];
+    let allowedClassNames = null;
+    let targetTeachers = [];
+    let scopeLabel = "Toàn trường";
+
+    if (state.statsClassFilter !== "all") {
+      for (const g of grades) {
+        const cls = (g.classes || []).find((c) => c.id === state.statsClassFilter);
+        if (cls) {
+          allowedClassNames = new Set([cls.name.trim().toLowerCase()]);
+          targetTeachers = cls.teachers || [];
+          scopeLabel = `${g.name} • ${cls.name}`;
+          break;
         }
-      });
-      const avg = count > 0 ? sum / count : 0;
-      return { teacher: t, avg, count };
-    });
+      }
+    } else if (state.statsGradeFilter !== "all") {
+      const g = grades.find((item) => item.id === state.statsGradeFilter);
+      if (g) {
+        allowedClassNames = new Set((g.classes || []).map((c) => c.name.trim().toLowerCase()));
+        const seen = new Set();
+        (g.classes || []).forEach((c) =>
+          (c.teachers || []).forEach((t) => {
+            if (!seen.has(t.name)) {
+              seen.add(t.name);
+              targetTeachers.push(t);
+            }
+          })
+        );
+        scopeLabel = `Khối ${g.name}`;
+      }
+    } else {
+      const seen = new Set();
+      grades.forEach((g) =>
+        (g.classes || []).forEach((c) =>
+          (c.teachers || []).forEach((t) => {
+            if (!seen.has(t.name)) {
+              seen.add(t.name);
+              targetTeachers.push(t);
+            }
+          })
+        )
+      );
+    }
+
+    const filteredRows = allowedClassNames
+      ? rows.filter((r) => allowedClassNames.has(String(r.className || "").trim().toLowerCase()))
+      : rows;
+
+    return { filteredRows, targetTeachers, scopeLabel };
+  }
+
+  function renderStatsDashboard(rows) {
+    if (!$("statsKpiGrid")) return;
+    const { filteredRows, targetTeachers, scopeLabel } = getFilteredStatsContext(rows);
+    renderCriteriaStats(targetTeachers);
+    const totalSubmissions = filteredRows.length;
+
+    const teacherStats = buildTeacherSummary(filteredRows, targetTeachers);
 
     const validTeachers = teacherStats.filter((s) => s.count > 0);
     const overallAvg =
@@ -974,7 +1648,7 @@
         ? validTeachers.reduce((best, cur) => (cur.avg > best.avg ? cur : best), validTeachers[0])
         : null;
 
-    const feedbacks = rows
+    const feedbacks = filteredRows
       .filter((r) => r.feedback && String(r.feedback).trim() !== "")
       .map((r) => ({
         time: r.submittedAt || "",
@@ -986,12 +1660,12 @@
       <div class="kpi-card">
         <div class="kpi-label">Tổng số phiếu đã thu</div>
         <div class="kpi-value accent">${totalSubmissions}</div>
-        <div class="kpi-sub">${escapeHtml(config.school.className)}</div>
+        <div class="kpi-sub">${escapeHtml(scopeLabel)}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Điểm hài lòng trung bình</div>
         <div class="kpi-value">${overallAvg} / 10</div>
-        <div class="kpi-sub">Tính trên ${config.teachers.length} giáo viên</div>
+        <div class="kpi-sub">Tính trên ${targetTeachers.length} giáo viên</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Giáo viên điểm cao nhất</div>
@@ -1005,31 +1679,7 @@
       </div>
     `;
 
-    $("statsTeacherBars").innerHTML = teacherStats
-      .map(({ teacher, avg, count }) => {
-        const pct = Math.min(100, Math.max(0, (avg / 10) * 100));
-        let barColor = "#059669";
-        if (avg < 7) barColor = "#e11d48";
-        else if (avg < 8.5) barColor = "#d97706";
-        else if (avg < 9.2) barColor = "#0d9488";
-
-        return `
-          <div class="stat-bar-row">
-            <div class="stat-teacher-info">
-              <div class="stat-teacher-avatar">${renderTeacherAvatarImg(teacher)}</div>
-              <div style="min-width:0;">
-                <div class="stat-teacher-name">${escapeHtml(teacher.name)}</div>
-                <div class="stat-teacher-role">${escapeHtml(teacher.role)} • ${count} lượt</div>
-              </div>
-            </div>
-            <div class="stat-bar-track">
-              <div class="stat-bar-fill" style="width:${pct}%;background:${barColor};"></div>
-            </div>
-            <div class="stat-score-pill">${count > 0 ? `${avg.toFixed(2)} đ` : "—"}</div>
-          </div>
-        `;
-      })
-      .join("");
+    renderTeacherSummaryTable(teacherStats);
 
     $("statsFeedbackCount").textContent = `${feedbacks.length} góp ý`;
     if (feedbacks.length === 0) {
@@ -1048,20 +1698,467 @@
     }
   }
 
+  // ---------------- ĐIỂM TRUNG BÌNH THEO GIÁO VIÊN (GỘP CÁC LỚP) ----------------
+  // Một giáo viên có thể dạy nhiều lớp nên có nhiều phiếu. Điểm chung = trung bình có trọng số theo số phiếu của từng lớp.
+  function buildTeacherSummary(filteredRows, targetTeachers) {
+    const allowed = getStatsScopeClassNames();
+    const records = new Map(); // key: tên giáo viên -> Map(lớp -> {count, sum})
+
+    function add(teacherName, className, count, sum) {
+      if (!teacherName || !count) return;
+      if (!records.has(teacherName)) records.set(teacherName, new Map());
+      const byClass = records.get(teacherName);
+      const cur = byClass.get(className) || { count: 0, sum: 0 };
+      cur.count += count;
+      cur.sum += sum;
+      byClass.set(className, cur);
+    }
+
+    if (criteriaFromSheet) {
+      // Chính xác nhất: tính từ điểm từng tiêu chí trong sheet ChiTiet
+      const perClassTeacher = new Map();
+      latestCriteriaItems.forEach((it) => {
+        const cName = String(it.className || "").trim();
+        if (allowed && !allowed.has(cName.toLowerCase())) return;
+        const key = `${cName}||${it.teacher}`;
+        const cur = perClassTeacher.get(key) || { className: cName, teacher: it.teacher, forms: 0, sum: 0, total: 0 };
+        cur.forms = Math.max(cur.forms, Number(it.total) || 0);
+        cur.sum += Number(it.sum) || 0;
+        cur.total += Number(it.total) || 0;
+        perClassTeacher.set(key, cur);
+      });
+      perClassTeacher.forEach((v) => {
+        if (v.total > 0) add(v.teacher, v.className, v.forms, (v.sum / v.total) * v.forms);
+      });
+    } else {
+      // Dự phòng: dùng điểm trung bình mỗi phiếu ở sheet TongHop
+      filteredRows.forEach((r) => {
+        const cName = String(r.className || "").trim();
+        Object.entries(r.scores || {}).forEach(([name, val]) => {
+          if (typeof val === "number" && !Number.isNaN(val)) add(name, cName, 1, val);
+        });
+      });
+    }
+
+    // Danh sách giáo viên theo cấu hình (gộp trùng tên), kèm các lớp đảm nhiệm
+    const teacherMap = new Map();
+    const grades = config.gradeLevels || [];
+    const scopedClassNames = allowed;
+    grades.forEach((g) =>
+      (g.classes || []).forEach((c) => {
+        if (scopedClassNames && !scopedClassNames.has(String(c.name).trim().toLowerCase())) return;
+        (c.teachers || []).forEach((t) => {
+          if (!teacherMap.has(t.name)) teacherMap.set(t.name, { teacher: t, roles: new Set(), configClasses: [] });
+          const entry = teacherMap.get(t.name);
+          entry.roles.add(t.role);
+          entry.configClasses.push(c.name);
+          if (!entry.teacher.avatar && t.avatar) entry.teacher = t;
+        });
+      })
+    );
+    // Giáo viên có dữ liệu nhưng không còn trong cấu hình
+    records.forEach((_, name) => {
+      if (!teacherMap.has(name)) {
+        teacherMap.set(name, { teacher: { name, role: "", avatar: "" }, roles: new Set(), configClasses: [] });
+      }
+    });
+
+    const result = [];
+    teacherMap.forEach((entry, name) => {
+      const byClass = records.get(name) || new Map();
+      const classes = [];
+      let totalCount = 0;
+      let totalSum = 0;
+      byClass.forEach((v, className) => {
+        classes.push({ className, count: v.count, avg: v.sum / v.count });
+        totalCount += v.count;
+        totalSum += v.sum;
+      });
+      classes.sort((x, y) => String(x.className).localeCompare(String(y.className), "vi", { numeric: true }));
+      result.push({
+        teacher: entry.teacher,
+        roles: [...entry.roles].filter(Boolean),
+        classes,
+        count: totalCount,
+        avg: totalCount > 0 ? totalSum / totalCount : 0
+      });
+    });
+    return result;
+  }
+
+  function renderTeacherSummaryTable(stats) {
+    const box = $("statsTeacherBars");
+    if (!box) return;
+
+    const sorted = [...stats].sort((x, y) => {
+      if (state.statsSort === "name") return String(x.teacher.name).localeCompare(String(y.teacher.name), "vi");
+      if ((x.count > 0) !== (y.count > 0)) return x.count > 0 ? -1 : 1;
+      return y.avg - x.avg || String(x.teacher.name).localeCompare(String(y.teacher.name), "vi");
+    });
+
+    if (sorted.length === 0) {
+      box.innerHTML = `<p class="muted-text" style="margin:0;">Chưa có giáo viên nào trong phạm vi đã chọn.</p>`;
+      return;
+    }
+
+    const colorFor = (avg) => (avg < 7 ? "#e11d48" : avg < 8.5 ? "#d97706" : avg < 9.2 ? "#0d9488" : "#059669");
+
+    const rows = sorted
+      .map((s, i) => {
+        const hasData = s.count > 0;
+        const pct = Math.min(100, Math.max(0, (s.avg / 10) * 100));
+        const classChips = hasData
+          ? s.classes
+              .map(
+                (c) =>
+                  `<div class="ts-class"><span class="ts-class-name">${escapeHtml(c.className || "Chưa rõ lớp")}</span><span class="ts-class-score">${c.avg.toFixed(2)} đ</span><span class="ts-class-count">${c.count} phiếu</span></div>`
+              )
+              .join("")
+          : `<span class="muted-text">Chưa có phiếu đánh giá</span>`;
+        return `
+          <tr>
+            <td class="ts-rank">${hasData ? (state.statsSort === "name" ? i + 1 : i + 1) : "—"}</td>
+            <td class="ts-teacher">
+              <div class="ts-teacher-box">
+                <div class="stat-teacher-avatar">${renderTeacherAvatarImg(s.teacher)}</div>
+                <div style="min-width:0;">
+                  <div class="stat-teacher-name">${escapeHtml(s.teacher.name)}</div>
+                  <div class="stat-teacher-role">${escapeHtml(s.roles.join(", "))}</div>
+                </div>
+              </div>
+            </td>
+            <td class="ts-classes">${classChips}</td>
+            <td class="ts-total">${s.count}</td>
+            <td class="ts-avg">
+              ${
+                hasData
+                  ? `<div class="ts-avg-value" style="color:${colorFor(s.avg)}">${s.avg.toFixed(2)}<small> / 10</small></div>
+                     <div class="stat-bar-track"><div class="stat-bar-fill" style="width:${pct}%;background:${colorFor(s.avg)};"></div></div>`
+                  : "—"
+              }
+            </td>
+          </tr>`;
+      })
+      .join("");
+
+    box.innerHTML = `
+      <div class="criteria-table-wrap">
+        <table class="teacher-summary-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Giáo viên</th>
+              <th>Điểm trung bình từng lớp</th>
+              <th>Tổng phiếu</th>
+              <th>Điểm trung bình chung</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>`;
+  }
+
+  $("statsSortSelect")?.addEventListener("change", (e) => {
+    state.statsSort = e.target.value;
+    if (latestStatsRows) renderStatsDashboard(latestStatsRows);
+  });
+
+  // ---------------- THỐNG KÊ CHI TIẾT TỪNG TIÊU CHÍ ----------------
+  let latestCriteriaItems = [];
+  let criteriaNote = "";
+  let criteriaFromSheet = false;
+  let criteriaScopeTeachers = [];
+
+  function aggregateLocalCriteria() {
+    let local = [];
+    try {
+      local = JSON.parse(localStorage.getItem(STORAGE_KEYS.RESPONSES) || "[]");
+    } catch (_) {}
+    const map = new Map();
+    local.forEach((r) => {
+      (r.teachers || []).forEach((t) => {
+        (t.scores || []).forEach((s, idx) => {
+          const className = r.className || "";
+          const key = `${className}||${t.name}||${s.criterion}`;
+          if (!map.has(key)) {
+            map.set(key, {
+              className,
+              role: t.role || "",
+              teacher: t.name || "",
+              order: idx + 1,
+              criterion: s.criterion || "",
+              total: 0,
+              sum: 0,
+              dist: {}
+            });
+          }
+          const entry = map.get(key);
+          const score = Number(s.score);
+          if (Number.isNaN(score)) return;
+          entry.total += 1;
+          entry.sum += score;
+          entry.dist[score] = (entry.dist[score] || 0) + 1;
+        });
+      });
+    });
+    return [...map.values()];
+  }
+
+  async function loadCriteriaStats(webhookUrl) {
+    if (webhookUrl) {
+      try {
+        const sep = webhookUrl.includes("?") ? "&" : "?";
+        const res = await fetch(`${webhookUrl}${sep}action=criteria`, { method: "GET" });
+        const json = JSON.parse(await res.text());
+        if (json && Array.isArray(json.items)) {
+          return { items: json.items, fromSheet: true, note: "Dữ liệu trực tiếp từ Google Sheets (sheet ChiTiet)." };
+        }
+        return {
+          items: aggregateLocalCriteria(),
+          fromSheet: false,
+          note: "Trang đã kết nối được Google Sheets, nhưng Google Apps Script đang chạy là bản cũ (chưa có phần thống kê từng tiêu chí). Cần dán lại file google-apps-script.gs và triển khai phiên bản mới (Deploy > Manage deployments > Edit > New version). Trong lúc chờ, mục này chỉ hiển thị dữ liệu thử lưu trên trình duyệt này."
+        };
+      } catch (err) {
+        console.warn("Không đọc được thống kê tiêu chí từ Google Sheets:", err);
+        return {
+          items: aggregateLocalCriteria(),
+          fromSheet: false,
+          note: "Không kết nối được Google Sheets (có thể máy đang mất mạng hoặc mở trang ngoài mạng). Mục này chỉ hiển thị dữ liệu thử lưu trên trình duyệt này."
+        };
+      }
+    }
+    return { items: aggregateLocalCriteria(), fromSheet: false, note: "Dữ liệu cục bộ trên trình duyệt này." };
+  }
+
+  function getStatsScopeClassNames() {
+    const grades = config.gradeLevels || [];
+    if (state.statsClassFilter !== "all") {
+      for (const g of grades) {
+        const cls = (g.classes || []).find((c) => c.id === state.statsClassFilter);
+        if (cls) return new Set([cls.name.trim().toLowerCase()]);
+      }
+    } else if (state.statsGradeFilter !== "all") {
+      const g = grades.find((item) => item.id === state.statsGradeFilter);
+      if (g) return new Set((g.classes || []).map((c) => c.name.trim().toLowerCase()));
+    }
+    return null;
+  }
+
+  function criterionAverage(item) {
+    if (!item.total) return null;
+    if (typeof item.sum === "number") return item.sum / item.total;
+    let sum = 0;
+    Object.entries(item.dist || {}).forEach(([score, count]) => {
+      sum += Number(score) * Number(count);
+    });
+    return sum / item.total;
+  }
+
+  function getFilteredCriteriaItems() {
+    const allowed = getStatsScopeClassNames();
+    const teacherFilter = state.statsTeacherFilter;
+    const items = latestCriteriaItems.filter((it) => {
+      if (allowed && !allowed.has(String(it.className || "").trim().toLowerCase())) return false;
+      if (teacherFilter !== "all" && it.teacher !== teacherFilter) return false;
+      return true;
+    });
+
+    // Sắp xếp theo thứ tự Khối -> Lớp -> Giáo viên -> Số thứ tự tiêu chí
+    const classOrder = new Map();
+    const teacherOrder = new Map();
+    let ci = 0;
+    (config.gradeLevels || []).forEach((g) =>
+      (g.classes || []).forEach((c) => {
+        classOrder.set(String(c.name).trim().toLowerCase(), ci++);
+        (c.teachers || []).forEach((t, ti) => teacherOrder.set(`${String(c.name).trim().toLowerCase()}||${t.name}`, ti));
+      })
+    );
+    const cKey = (it) => String(it.className || "").trim().toLowerCase();
+    return items.sort((x, y) => {
+      const cx = classOrder.has(cKey(x)) ? classOrder.get(cKey(x)) : 999;
+      const cy = classOrder.has(cKey(y)) ? classOrder.get(cKey(y)) : 999;
+      if (cx !== cy) return cx - cy;
+      const tx = teacherOrder.has(`${cKey(x)}||${x.teacher}`) ? teacherOrder.get(`${cKey(x)}||${x.teacher}`) : 999;
+      const ty = teacherOrder.has(`${cKey(y)}||${y.teacher}`) ? teacherOrder.get(`${cKey(y)}||${y.teacher}`) : 999;
+      if (tx !== ty) return tx - ty;
+      if (x.teacher !== y.teacher) return String(x.teacher).localeCompare(String(y.teacher), "vi");
+      return (Number(x.order) || 0) - (Number(y.order) || 0);
+    });
+  }
+
+  function renderCriteriaStats(targetTeachers) {
+    const body = $("criteriaStatsBody");
+    if (!body) return;
+    if (Array.isArray(targetTeachers)) criteriaScopeTeachers = targetTeachers;
+
+    const sel = $("statsTeacherFilter");
+    const names = [];
+    criteriaScopeTeachers.forEach((t) => {
+      if (t.name && !names.includes(t.name)) names.push(t.name);
+    });
+    if (state.statsTeacherFilter !== "all" && !names.includes(state.statsTeacherFilter)) {
+      state.statsTeacherFilter = "all";
+    }
+    if (sel) {
+      sel.innerHTML =
+        `<option value="all">Tất cả giáo viên</option>` +
+        names.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join("");
+      sel.value = state.statsTeacherFilter;
+    }
+
+    if ($("criteriaStatsNote")) $("criteriaStatsNote").textContent = criteriaNote;
+
+    const scale = config.ratingScale || [];
+    if ($("criteriaStatsLegend")) {
+      $("criteriaStatsLegend").innerHTML = scale
+        .map(
+          (o) =>
+            `<span class="dist-legend-item"><i style="background:var(--c-${escapeHtml(o.color)})"></i>${escapeHtml(o.shortLabel)} ${escapeHtml(o.label)}</span>`
+        )
+        .join("");
+    }
+
+    const items = getFilteredCriteriaItems();
+    if (items.length === 0) {
+      body.innerHTML = `<p class="muted-text" style="margin:0;">Chưa có dữ liệu đánh giá từng tiêu chí cho phạm vi đã chọn.</p>`;
+      return;
+    }
+
+    const groups = [];
+    const index = new Map();
+    items.forEach((it) => {
+      const key = `${it.className}||${it.teacher}`;
+      if (!index.has(key)) {
+        const group = { className: it.className, teacher: it.teacher, role: it.role, items: [] };
+        index.set(key, group);
+        groups.push(group);
+      }
+      index.get(key).items.push(it);
+    });
+
+    body.innerHTML = groups
+      .map((g) => {
+        const avgs = g.items.map(criterionAverage).filter((v) => v !== null);
+        const groupAvg = avgs.length ? (avgs.reduce((s, v) => s + v, 0) / avgs.length).toFixed(2) : "—";
+        const submissions = g.items.reduce((m, it) => Math.max(m, Number(it.total) || 0), 0);
+
+        const rows = g.items
+          .map((it, i) => {
+            const total = Number(it.total) || 0;
+            const avg = criterionAverage(it);
+            const dist = it.dist || {};
+            const segs = scale
+              .map((o) => {
+                const n = Number(dist[o.value]) || 0;
+                if (!n || !total) return "";
+                const pct = (n / total) * 100;
+                return `<span class="dist-seg" style="width:${pct}%;background:var(--c-${escapeHtml(o.color)})" title="${escapeHtml(o.label)}: ${n} lượt (${pct.toFixed(0)}%)"></span>`;
+              })
+              .join("");
+            const nums = scale
+              .map((o) => {
+                const n = Number(dist[o.value]) || 0;
+                const pct = total ? Math.round((n / total) * 100) : 0;
+                return `<span class="dist-num"><i style="background:var(--c-${escapeHtml(o.color)})"></i>${escapeHtml(o.shortLabel)}: <b>${n}</b> <em>(${pct}%)</em></span>`;
+              })
+              .join("");
+            return `
+              <tr>
+                <td class="ct-num">${i + 1}</td>
+                <td class="ct-text">${escapeHtml(it.criterion)}</td>
+                <td class="ct-count">${total}</td>
+                <td class="ct-avg">${avg === null ? "—" : avg.toFixed(2)}</td>
+                <td class="ct-dist">
+                  <div class="dist-bar">${segs || '<span class="dist-empty">Chưa có dữ liệu</span>'}</div>
+                  <div class="dist-nums">${nums}</div>
+                </td>
+              </tr>`;
+          })
+          .join("");
+
+        return `
+          <div class="criteria-group">
+            <div class="criteria-group-head">
+              <div>
+                <span class="teacher-role-tag">${escapeHtml(g.className || "Chưa rõ lớp")}</span>
+                <h3 class="criteria-group-name">${escapeHtml(g.teacher)} <small>${escapeHtml(g.role || "")}</small></h3>
+              </div>
+              <div class="criteria-group-score">${groupAvg} / 10<small>${submissions} lượt đánh giá</small></div>
+            </div>
+            <div class="criteria-table-wrap">
+              <table class="criteria-table">
+                <thead>
+                  <tr><th>#</th><th>Nội dung tiêu chí</th><th>Lượt</th><th>TB</th><th>Phân bố mức điểm</th></tr>
+                </thead>
+                <tbody>${rows}</tbody>
+              </table>
+            </div>
+          </div>`;
+      })
+      .join("");
+  }
+
+  function exportCriteriaCsv() {
+    const items = getFilteredCriteriaItems();
+    if (items.length === 0) {
+      showToast("Chưa có dữ liệu tiêu chí để xuất CSV.");
+      return;
+    }
+    const scale = config.ratingScale || [];
+    const headers = [
+      "Lớp",
+      "Vai trò",
+      "Giáo viên",
+      "STT",
+      "Nội dung tiêu chí",
+      "Tổng lượt",
+      "Điểm TB",
+      ...scale.map((o) => `${o.shortLabel} (${o.label})`)
+    ];
+    const escapeCsv = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
+    const lines = [headers.map(escapeCsv).join(",")];
+    items.forEach((it) => {
+      const avg = criterionAverage(it);
+      const row = [
+        it.className || "",
+        it.role || "",
+        it.teacher || "",
+        it.order || "",
+        it.criterion || "",
+        it.total || 0,
+        avg === null ? "" : avg.toFixed(2),
+        ...scale.map((o) => Number((it.dist || {})[o.value]) || 0)
+      ];
+      lines.push(row.map(escapeCsv).join(","));
+    });
+    downloadTextFile(
+      `thong-ke-tieu-chi-${new Date().toISOString().slice(0, 10)}.csv`,
+      "\uFEFF" + lines.join("\r\n"),
+      "text/csv;charset=utf-8;"
+    );
+  }
+
+  $("statsTeacherFilter")?.addEventListener("change", (e) => {
+    state.statsTeacherFilter = e.target.value;
+    renderCriteriaStats();
+  });
+  $("exportCriteriaCsvBtn")?.addEventListener("click", exportCriteriaCsv);
+
   function exportStatsCsv() {
-    if (latestStatsRows.length === 0) {
+    const { filteredRows, targetTeachers } = getFilteredStatsContext(latestStatsRows);
+    if (filteredRows.length === 0) {
       showToast("Chưa có dữ liệu để xuất CSV.");
       return;
     }
-    const headers = ["Thời gian gửi", "Lớp", "Học kỳ", ...config.teachers.map((t) => `${t.name} (TB)`), "Góp ý của phụ huynh"];
+    const headers = ["Thời gian gửi", "Lớp", "Học kỳ", ...targetTeachers.map((t) => `${t.name} (TB)`), "Góp ý của phụ huynh"];
     const escapeCsv = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
     const lines = [headers.map(escapeCsv).join(",")];
-    latestStatsRows.forEach((r) => {
+    filteredRows.forEach((r) => {
       const row = [
         r.submittedAt || "",
         r.className || "",
         r.term || "",
-        ...config.teachers.map((t) => (r.scores && typeof r.scores[t.name] === "number" ? r.scores[t.name] : "")),
+        ...targetTeachers.map((t) => (r.scores && typeof r.scores[t.name] === "number" ? r.scores[t.name] : "")),
         r.feedback || ""
       ];
       lines.push(row.map(escapeCsv).join(","));
