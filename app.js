@@ -198,10 +198,20 @@
     { value: "baomau", label: "Bảo mẫu" }
   ];
 
+  function isPreschoolGrade(grade) {
+    if (!grade) return false;
+    return grade.id === "mam-non" || /mầm\s*non|mam\s*non|preschool|kindy/i.test(String(grade.name || ""));
+  }
+
+  function roleOptionsForGrade(grade) {
+    if (isPreschoolGrade(grade)) return ROLE_OPTIONS;
+    return ROLE_OPTIONS.filter((o) => o.value !== "baomau");
+  }
+
   function normalizeCriteriaType(typeOrRole) {
     const s = String(typeOrRole || "").toLowerCase().trim();
     if (s === "homeroom" || /chủ nhiệm|gvcn|chu nhiem/.test(s)) return "homeroom";
-    if (s === "baomau" || /bảo mẫu|bao mau|bảo mẫu|nanny|caregiver/.test(s)) return "baomau";
+    if (s === "baomau" || /bảo mẫu|bao mau|nanny|caregiver/.test(s)) return "baomau";
     return "subject";
   }
 
@@ -210,19 +220,37 @@
     return opt ? opt.label : "Giáo viên bộ môn";
   }
 
-  // Bộ câu hỏi riêng của từng lớp (cls.criteria.homeroom / subject / baomau).
-  // Lớp nào chưa có thì dùng bộ câu hỏi chung config.criteriaSets.
-  function getCriteriaForClass(cls, criteriaType) {
+  /** Tìm khối chứa lớp */
+  function findGradeOfClass(cls, grades) {
+    if (!cls) return null;
+    const list = grades || config.gradeLevels || [];
+    return list.find((g) => (g.classes || []).some((c) => c.id === cls.id)) || null;
+  }
+
+  /**
+   * Bộ câu hỏi theo KHỐI (không theo từng lớp):
+   * - Mầm non: homeroom / subject / baomau
+   * - Tiểu học: homeroom / subject
+   * Fallback: criteriaSets chung.
+   */
+  function getCriteriaForGrade(grade, criteriaType) {
     const type = normalizeCriteriaType(criteriaType);
-    const own = cls && cls.criteria;
+    // Tiểu học không dùng Bảo mẫu → fallback subject
+    if (type === "baomau" && grade && !isPreschoolGrade(grade)) {
+      return getCriteriaForGrade(grade, "subject");
+    }
+    const own = grade && grade.criteria;
     if (own && Array.isArray(own[type]) && own[type].length > 0) return own[type];
-    // Bảo mẫu tạm thời fallback sang subject nếu lớp chưa cấu hình riêng
     if (type === "baomau" && own && Array.isArray(own.subject) && own.subject.length > 0) return own.subject;
-    if (own && Array.isArray(own.subject) && own.subject.length > 0 && type !== "homeroom") return own.subject;
     const shared = config.criteriaSets || {};
     if (shared[type] && shared[type].length) return shared[type];
     if (type === "baomau" && shared.subject) return shared.subject;
     return shared.subject || shared.homeroom || [];
+  }
+
+  function getCriteriaForClass(cls, criteriaType) {
+    const grade = findGradeOfClass(cls) || getActiveGrade();
+    return getCriteriaForGrade(grade, criteriaType);
   }
 
   function getCriteriaForTeacher(teacher) {
@@ -937,13 +965,20 @@
       return;
     }
 
+    const grade = getDraftGrade();
+    const roleOpts = roleOptionsForGrade(grade);
+
     list.innerHTML = teachers
       .map((t, idx) => {
-        const ctype = normalizeCriteriaType(t.criteriaType || t.role);
-        const roleSelect = ROLE_OPTIONS.map(
-          (o) =>
-            `<option value="${o.value}" ${ctype === o.value ? "selected" : ""}>${escapeHtml(o.label)}</option>`
-        ).join("");
+        let ctype = normalizeCriteriaType(t.criteriaType || t.role);
+        // Tiểu học không có Bảo mẫu → ép về subject nếu đang lưu baomau
+        if (ctype === "baomau" && !isPreschoolGrade(grade)) ctype = "subject";
+        const roleSelect = roleOpts
+          .map(
+            (o) =>
+              `<option value="${o.value}" ${ctype === o.value ? "selected" : ""}>${escapeHtml(o.label)}</option>`
+          )
+          .join("");
         return `
       <div class="admin-teacher-row" data-idx="${idx}">
         <div class="admin-teacher-fields">
@@ -983,110 +1018,108 @@
   }
 
 
-  // ---------------- ADMIN: BỘ CÂU HỎI THEO LỚP ----------------
-  function getDraftClassCriteria(cls) {
-    if (!cls) return { homeroom: [], subject: [], baomau: [] };
-    if (!cls.criteria || typeof cls.criteria !== "object") cls.criteria = {};
-    if (!Array.isArray(cls.criteria.homeroom)) cls.criteria.homeroom = [...(config.criteriaSets?.homeroom || [])];
-    if (!Array.isArray(cls.criteria.subject)) cls.criteria.subject = [...(config.criteriaSets?.subject || [])];
-    // Bảo mẫu: ưu tiên bộ riêng, chưa có thì copy từ subject (theo yêu cầu hiện tại)
-    if (!Array.isArray(cls.criteria.baomau) || cls.criteria.baomau.length === 0) {
-      cls.criteria.baomau = [...(config.criteriaSets?.baomau || cls.criteria.subject || config.criteriaSets?.subject || [])];
+  // ---------------- ADMIN: BỘ CÂU HỎI THEO KHỐI ----------------
+  function getDraftGradeCriteria(grade) {
+    if (!grade) return { homeroom: [], subject: [], baomau: [] };
+    if (!grade.criteria || typeof grade.criteria !== "object") grade.criteria = {};
+    if (!Array.isArray(grade.criteria.homeroom) || grade.criteria.homeroom.length === 0) {
+      grade.criteria.homeroom = [...(config.criteriaSets?.homeroom || [])];
     }
-    return cls.criteria;
+    if (!Array.isArray(grade.criteria.subject) || grade.criteria.subject.length === 0) {
+      grade.criteria.subject = [...(config.criteriaSets?.subject || [])];
+    }
+    if (isPreschoolGrade(grade)) {
+      if (!Array.isArray(grade.criteria.baomau) || grade.criteria.baomau.length === 0) {
+        grade.criteria.baomau = [
+          ...(config.criteriaSets?.baomau || grade.criteria.subject || config.criteriaSets?.subject || [])
+        ];
+      }
+    } else {
+      // Tiểu học: không dùng bảo mẫu
+      delete grade.criteria.baomau;
+    }
+    return grade.criteria;
   }
 
   function renderAdminCriteria() {
-    const classSel = $("adminCriteriaClassSelect");
-    const copySel = $("adminCriteriaCopySelect");
+    const gradeSel = $("adminCriteriaGradeSelect");
     const hrBox = $("adminCriteriaHomeroom");
     const sjBox = $("adminCriteriaSubject");
     const bmBox = $("adminCriteriaBaomau");
-    if (!classSel || !hrBox || !sjBox) return;
+    const bmWrap = $("adminCriteriaBaomauWrap");
+    if (!gradeSel || !hrBox || !sjBox) return;
 
-    const options = [];
-    state.draftGradeLevels.forEach((g) =>
-      (g.classes || []).forEach((c) => options.push({ id: c.id, label: `${g.name} • ${c.name}` }))
-    );
-    const activeClass = getDraftClass();
-
-    classSel.innerHTML = options
-      .map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.label)}</option>`)
+    const grades = state.draftGradeLevels || [];
+    gradeSel.innerHTML = grades
+      .map((g) => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`)
       .join("");
-    if (activeClass) classSel.value = activeClass.id;
 
-    if (copySel) {
-      copySel.innerHTML = options
-        .filter((o) => !activeClass || o.id !== activeClass.id)
-        .map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.label)}</option>`)
-        .join("");
+    let grade = grades.find((g) => g.id === state.adminGradeId) || grades[0];
+    if (grade) {
+      gradeSel.value = grade.id;
+      state.adminGradeId = grade.id;
     }
 
-    const crit = getDraftClassCriteria(activeClass);
-    hrBox.value = crit.homeroom.join("\n");
-    sjBox.value = crit.subject.join("\n");
-    if (bmBox) bmBox.value = (crit.baomau || []).join("\n");
+    const crit = getDraftGradeCriteria(grade);
+    hrBox.value = (crit.homeroom || []).join("\n");
+    sjBox.value = (crit.subject || []).join("\n");
+
+    const showBaomau = isPreschoolGrade(grade);
+    if (bmWrap) bmWrap.hidden = !showBaomau;
+    if (bmBox) {
+      bmBox.value = showBaomau ? (crit.baomau || []).join("\n") : "";
+      bmBox.disabled = !showBaomau;
+    }
+
+    const note = $("adminCriteriaNote");
+    if (note) {
+      note.textContent = showBaomau
+        ? "Khối Mầm non: 3 bộ câu hỏi (Chủ nhiệm / Bộ môn / Bảo mẫu). Áp dụng chung cho mọi lớp trong khối — không cần copy từng lớp."
+        : "Khối Tiểu học: 2 bộ câu hỏi (Chủ nhiệm / Bộ môn). Áp dụng chung cho mọi lớp trong khối — không cần copy từng lớp.";
+    }
     updateAdminCriteriaCounts();
   }
 
   function updateAdminCriteriaCounts() {
-    const cls = getDraftClass();
-    const crit = getDraftClassCriteria(cls);
+    const grade = getDraftGrade();
+    const crit = getDraftGradeCriteria(grade);
     if ($("adminCriteriaHomeroomCount")) $("adminCriteriaHomeroomCount").textContent = cleanCriteriaList(crit.homeroom).length;
     if ($("adminCriteriaSubjectCount")) $("adminCriteriaSubjectCount").textContent = cleanCriteriaList(crit.subject).length;
-    if ($("adminCriteriaBaomauCount")) $("adminCriteriaBaomauCount").textContent = cleanCriteriaList(crit.baomau || []).length;
+    if ($("adminCriteriaBaomauCount")) {
+      $("adminCriteriaBaomauCount").textContent = isPreschoolGrade(grade)
+        ? cleanCriteriaList(crit.baomau || []).length
+        : "0";
+    }
   }
 
-  $("adminCriteriaClassSelect")?.addEventListener("change", (e) => {
-    const classId = e.target.value;
-    const grade = state.draftGradeLevels.find((g) => (g.classes || []).some((c) => c.id === classId));
-    if (!grade) return;
-    state.adminGradeId = grade.id;
-    state.adminClassId = classId;
+  $("adminCriteriaGradeSelect")?.addEventListener("change", (e) => {
+    state.adminGradeId = e.target.value;
+    const g = getDraftGrade();
+    state.adminClassId = g?.classes?.[0]?.id || "";
     renderAdminClassSelectors();
     renderAdminTeacherList();
+    renderAdminCriteria();
   });
 
   $("adminCriteriaHomeroom")?.addEventListener("input", (e) => {
-    const cls = getDraftClass();
-    if (!cls) return;
-    getDraftClassCriteria(cls).homeroom = e.target.value.split("\n");
+    const grade = getDraftGrade();
+    if (!grade) return;
+    getDraftGradeCriteria(grade).homeroom = e.target.value.split("\n");
     updateAdminCriteriaCounts();
   });
 
   $("adminCriteriaSubject")?.addEventListener("input", (e) => {
-    const cls = getDraftClass();
-    if (!cls) return;
-    getDraftClassCriteria(cls).subject = e.target.value.split("\n");
+    const grade = getDraftGrade();
+    if (!grade) return;
+    getDraftGradeCriteria(grade).subject = e.target.value.split("\n");
     updateAdminCriteriaCounts();
   });
 
   $("adminCriteriaBaomau")?.addEventListener("input", (e) => {
-    const cls = getDraftClass();
-    if (!cls) return;
-    getDraftClassCriteria(cls).baomau = e.target.value.split("\n");
+    const grade = getDraftGrade();
+    if (!grade || !isPreschoolGrade(grade)) return;
+    getDraftGradeCriteria(grade).baomau = e.target.value.split("\n");
     updateAdminCriteriaCounts();
-  });
-
-  $("copyCriteriaBtn")?.addEventListener("click", () => {
-    const fromId = $("adminCriteriaCopySelect")?.value;
-    const target = getDraftClass();
-    if (!fromId || !target) return;
-    let source = null;
-    state.draftGradeLevels.forEach((g) =>
-      (g.classes || []).forEach((c) => {
-        if (c.id === fromId) source = c;
-      })
-    );
-    if (!source) return;
-    const srcCrit = getDraftClassCriteria(source);
-    target.criteria = {
-      homeroom: cleanCriteriaList(srcCrit.homeroom),
-      subject: cleanCriteriaList(srcCrit.subject),
-      baomau: cleanCriteriaList(srcCrit.baomau || srcCrit.subject)
-    };
-    renderAdminCriteria();
-    showToast(`Đã sao chép bộ câu hỏi từ "${source.name}" sang "${target.name}".`);
   });
 
   $("adminGradeSelect")?.addEventListener("change", (e) => {
@@ -1120,14 +1153,11 @@
     const newNum = g.classes.length + 1;
     const newId = `${g.id}-lop-${Date.now()}`;
     const newName = `LỚP MỚI ${newNum}`;
+    // Đảm bảo khối đã có bộ câu hỏi (theo khối, không theo lớp)
+    getDraftGradeCriteria(g);
     g.classes.push({
       id: newId,
       name: newName,
-      criteria: {
-        homeroom: [...(config.criteriaSets?.homeroom || [])],
-        subject: [...(config.criteriaSets?.subject || [])],
-        baomau: [...(config.criteriaSets?.baomau || config.criteriaSets?.subject || [])]
-      },
       teachers: [
         {
           id: `gv-${Date.now()}`,
@@ -1334,28 +1364,41 @@
     updated.submission = updated.submission || {};
     updated.submission.webhookUrl = $("cfgWebhookUrl")?.value.trim() || "";
 
-    const cleanedGrades = structuredClone(state.draftGradeLevels).map((g) => ({
-      ...g,
-      classes: (g.classes || []).map((c) => ({
-        ...c,
-        name: (c.name || "").trim() || "Lớp chưa đặt tên",
-        criteria: {
-          homeroom: cleanCriteriaList(c.criteria?.homeroom),
-          subject: cleanCriteriaList(c.criteria?.subject),
-          baomau: cleanCriteriaList(c.criteria?.baomau || c.criteria?.subject)
-        },
-        teachers: (c.teachers || [])
-          .filter((t) => (t.name || "").trim() !== "")
-          .map((t) => {
-            const type = normalizeCriteriaType(t.criteriaType || t.role);
-            return {
-              ...t,
-              criteriaType: type,
-              role: roleLabelFromType(type)
-            };
-          })
-      }))
-    }));
+    const cleanedGrades = structuredClone(state.draftGradeLevels).map((g) => {
+      const preschool = isPreschoolGrade(g);
+      const gradeCriteria = {
+        homeroom: cleanCriteriaList(g.criteria?.homeroom || config.criteriaSets?.homeroom),
+        subject: cleanCriteriaList(g.criteria?.subject || config.criteriaSets?.subject)
+      };
+      if (preschool) {
+        gradeCriteria.baomau = cleanCriteriaList(
+          g.criteria?.baomau || config.criteriaSets?.baomau || gradeCriteria.subject
+        );
+      }
+      return {
+        ...g,
+        criteria: gradeCriteria,
+        classes: (g.classes || []).map((c) => {
+          // Không lưu criteria theo lớp nữa
+          const { criteria: _ignored, ...rest } = c;
+          return {
+            ...rest,
+            name: (c.name || "").trim() || "Lớp chưa đặt tên",
+            teachers: (c.teachers || [])
+              .filter((t) => (t.name || "").trim() !== "")
+              .map((t) => {
+                let type = normalizeCriteriaType(t.criteriaType || t.role);
+                if (type === "baomau" && !preschool) type = "subject";
+                return {
+                  ...t,
+                  criteriaType: type,
+                  role: roleLabelFromType(type)
+                };
+              })
+          };
+        })
+      };
+    });
 
     updated.gradeLevels = cleanedGrades;
     const defaultCls = cleanedGrades[0]?.classes?.[0];
@@ -1402,10 +1445,17 @@
       saveSelectedClass();
     }
 
+    // Đồng bộ draft với config vừa lưu để tiếp tục chỉnh trong modal
+    state.draftGradeLevels = structuredClone(updated.gradeLevels || []);
+
     applyConfigToPages(updated, {
-      notifyMessage: `Đã lưu cấu hình các Khối, Lớp & Giáo viên!`
+      notifyMessage:
+        "Đã lưu thay đổi. Bạn có thể tiếp tục chỉnh sửa các mục khác, hoặc bấm Đóng khi hoàn tất."
     });
-    closeAdminModal();
+    // Giữ bảng chỉnh sửa mở — không gọi closeAdminModal()
+    renderAdminClassSelectors();
+    renderAdminTeacherList();
+    renderAdminCriteria();
   });
 
   $("exportConfigJsBtn")?.addEventListener("click", () => {
